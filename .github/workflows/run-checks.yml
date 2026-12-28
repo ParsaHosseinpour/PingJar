@@ -1,0 +1,34 @@
+name: Run Uptime Checks
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: run-checks
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Trigger /api/run-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Invoke check runner endpoint
+        env:
+          PINGJAR_APP_URL: ${{ secrets.PINGJAR_APP_URL }}
+          CHECK_RUNNER_SECRET: ${{ secrets.CHECK_RUNNER_SECRET }}
+        run: |
+          if [ -z "$PINGJAR_APP_URL" ] || [ -z "$CHECK_RUNNER_SECRET" ]; then
+            echo "Missing PINGJAR_APP_URL or CHECK_RUNNER_SECRET repository secret." >&2
+            exit 1
+          fi
+          TARGET_URL="${PINGJAR_APP_URL%/}/api/run-checks"
+          curl --fail-with-body --silent --show-error \
+            --max-time 240 \
+            -X POST \
+            -H "Authorization: Bearer ${CHECK_RUNNER_SECRET}" \
+            "$TARGET_URL"

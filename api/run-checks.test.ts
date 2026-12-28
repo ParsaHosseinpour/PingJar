@@ -1,0 +1,183 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  mapWithConcurrency,
+  runDueChecks,
+  verifyRunnerSecret,
+  type CheckRunnerStore,
+  type DueMonitorRecord,
+} from './_lib/check-runner';
+import { POST } from './run-checks';
+
+describe('verifyRunnerSecret', () => {
+  it('accepts exact Bearer match and rejects missing, malformed, or wrong tokens', () => {
+    expect(verifyRunnerSecret('Bearer my-super-secret', 'my-super-secret')).toBe(true);
+    expect(verifyRunnerSecret('Bearer wrong-secret', 'my-super-secret')).toBe(false);
+    expect(verifyRunnerSecret('Bearer short', 'my-super-secret')).toBe(false);
+    expect(verifyRunnerSecret('Basic my-super-secret', 'my-super-secret')).toBe(false);
+    expect(verifyRunnerSecret('Bearer ', 'my-super-secret')).toBe(false);
+    expect(verifyRunnerSecret(null, 'my-super-secret')).toBe(false);
+    expect(verifyRunnerSecret('Bearer my-super-secret', undefined)).toBe(false);
+  });
+});
+
+describe('mapWithConcurrency', () => {
+  it('respects bounded concurrency limit and preserves result order', async () => {
+    let active = 0;
+    let peak = 0;
+
+    const results = await mapWithConcurrency([1, 2, 3, 4, 5], 2, async (item) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active -= 1;
+      return item * 10;
+    });
+
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(results).toEqual([10, 20, 30, 40, 50]);
+  });
+});
+
+describe('runDueChecks', () => {
+  it('claims due monitors, opens incident on confirmed down, resolves on recovery, and dispatches alerts', async () => {
+    const monitors: DueMonitorRecord[] = [
+      {
+        id: 'm-down',
+        user_id: 'u1',
+        name: 'Checkout',
+        url: 'https://checkout.example.com/health',
+        expected_status: 200,
+        timeout_ms: 10000,
+        is_paused: false,
+        current_status: 'up',
+        last_checked_at: null,
+        lease_until: null,
+      },
+      {
+        id: 'm-recover',
+        user_id: 'u1',
+        name: 'Docs',
+        url: 'https://docs.example.com/',
+        expected_status: 200,
+        timeout_ms: 10000,
+        is_paused: false,
+        current_status: 'down',
+        last_checked_at: null,
+        lease_until: null,
+      },
+      {
+        id: 'm-leased',
+        user_id: 'u1',
+        name: 'Leased',
+        url: 'https://leased.example.com/',
+        expected_status: 200,
+        timeout_ms: 10000,
+        is_paused: false,
+        current_status: 'up',
+        last_checked_at: null,
+        lease_until: '2026-12-28T02:05:00.000Z',
+      },
+    ];
+
+    const store: CheckRunnerStore = {
+      listDueMonitors: vi.fn(async () => monitors),
+      claimMonitor: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => {}),
+      getOpenIncident: vi.fn(async (id) =>
+        id === 'm-recover' ? { id: 9, opened_at: '2026-12-28T01:50:00.000Z' } : null,
+      ),
+      insertCheck: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async () => {}),
+      openIncident: vi.fn(async () => ({ id: 10, alreadyOpen: false })),
+      updateIncidentError: vi.fn(async () => {}),
+      resolveIncident: vi.fn(async () => {}),
+      updateIncidentAlertStatus: vi.fn(async () => {}),
+      listEnabledAlertChannels: vi.fn(async () => [
+        {
+          id: 1,
+          name: 'Discord',
+          channel_type: 'discord' as const,
+          webhook_url: 'https://discord.example.com/webhook',
+          is_enabled: true,
+        },
+      ]),
+    };
+
+    const requestFn = vi.fn(async (url: string) => ({
+      url,
+      statusCode: url.includes('checkout') ? 503 : 200,
+      headers: {},
+      body: '',
+      redirectCount: 0,
+      latencyMs: 120,
+    }));
+
+    const deliverAlertFn = vi.fn(async (channel) => ({
+      channelId: channel.id,
+      ok: true,
+      statusCode: 204,
+      error: null,
+    }));
+
+    const summary = await runDueChecks({
+      store,
+      requestFn,
+      deliverAlertFn,
+      now: () => new Date('2026-12-28T02:00:00.000Z'),
+      sleep: async () => {},
+      retryDelayMs: 0,
+      concurrency: 2,
+    });
+
+    expect(summary).toMatchObject({
+      checked: 2,
+      skipped: 1,
+      up: 1,
+      down: 1,
+      incidentsOpened: 1,
+      incidentsResolved: 1,
+      alertsSent: 2,
+      alertsFailed: 0,
+    });
+    expect(store.claimMonitor).toHaveBeenCalledTimes(2);
+    expect(store.openIncident).toHaveBeenCalledTimes(1);
+    expect(store.resolveIncident).toHaveBeenCalledWith(9, '2026-12-28T02:00:00.000Z');
+    expect(deliverAlertFn).toHaveBeenCalledTimes(2);
+    expect(store.updateIncidentAlertStatus).toHaveBeenCalledWith(10, 'sent');
+    expect(store.updateIncidentAlertStatus).toHaveBeenCalledWith(9, 'sent');
+  });
+});
+
+describe('POST /api/run-checks', () => {
+  const originalSecret = process.env.CHECK_RUNNER_SECRET;
+
+  afterEach(() => {
+    if (originalSecret === undefined) {
+      delete process.env.CHECK_RUNNER_SECRET;
+    } else {
+      process.env.CHECK_RUNNER_SECRET = originalSecret;
+    }
+  });
+
+  it('fails closed with 500 when CHECK_RUNNER_SECRET is not configured', async () => {
+    delete process.env.CHECK_RUNNER_SECRET;
+    const response = await POST(
+      new Request('https://pingjar.example/api/run-checks', { method: 'POST' }),
+    );
+    expect(response.status).toBe(500);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('returns 401 when Authorization Bearer token is missing or invalid', async () => {
+    process.env.CHECK_RUNNER_SECRET = 'correct-secret';
+    const response = await POST(
+      new Request('https://pingjar.example/api/run-checks', {
+        method: 'POST',
+        headers: { authorization: 'Bearer wrong-secret' },
+      }),
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+});

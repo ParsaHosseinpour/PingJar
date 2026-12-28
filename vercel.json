@@ -1,6 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "trailingSlash": false,
+  "functions": {
+    "api/prune-checks.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "prune-checks": {
+      "schedule": "15 3 * * *",
+      "function": "api/prune-checks"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/|assets/|robots\\.txt$|favicon\\.svg$).*)",
