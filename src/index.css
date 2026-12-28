@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #f6f3ec;
+  --color-surface: #fffdf9;
+  --color-sunken: #ece7dc;
+  --color-ink: #1c1b18;
+  --color-ink-muted: #57534e;
+  --color-line: #d6cfc2;
+
+  --color-up: #15803d;
+  --color-up-tint: #dcfce7;
+  --color-degraded: #b45309;
+  --color-degraded-tint: #fef3c7;
+  --color-down: #b91c1c;
+  --color-down-tint: #fee2e2;
+  --color-paused: #57534e;
+  --color-paused-tint: #e7e5e4;
+
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --shadow-tactile: 3px 3px 0 #1c1b18;
+  --shadow-tactile-sm: 2px 2px 0 #1c1b18;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    min-height: 100vh;
+    margin: 0;
+  }
+}
+
+.jar-card {
+  background-color: var(--color-surface);
+  border: 1.5px solid var(--color-ink);
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-tactile);
+}
+
+.jar-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1.5px solid var(--color-ink);
+  border-radius: 0.625rem;
+  box-shadow: var(--shadow-tactile-sm);
+  font-weight: 600;
+  transition: transform 100ms ease, box-shadow 100ms ease, background-color 120ms ease;
+}
+
+.jar-button:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-tactile);
+}
+
+.jar-button:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--color-ink);
+}
+
+.jar-button:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
