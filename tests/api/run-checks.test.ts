@@ -142,10 +142,12 @@ describe('runDueChecks', () => {
     }));
 
     const deliverPushFn = vi.fn(async () => ({
+      attempted: 1,
       sent: 1,
       failed: 0,
       pruned: 0,
       prunedIds: [] as string[],
+      errorStatusCodes: [] as number[],
     }));
 
     const summary = await runDueChecks({

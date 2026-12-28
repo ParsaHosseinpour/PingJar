@@ -1,14 +1,18 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
 import {
   buildMonitorPushPayload,
   buildTestPushPayload,
   getVapidConfig,
   isExpiredPushError,
   sendPushBatch,
+  TEST_PUSH_TTL_SECONDS,
   validatePushEndpoint,
   type PushStore,
   type PushSubscriptionRecord,
+  type SendNotificationFn,
   type VapidConfig,
 } from '../../api/_lib/push.js';
 import { handlePushDelete, handlePushPost } from '../../api/push.js';
@@ -47,7 +51,8 @@ function makePushStore(subs: PushSubscriptionRecord[] = []): PushStore {
 }
 
 describe('getVapidConfig', () => {
-  it('returns null when required env vars are missing or subject scheme is invalid', () => {
+  it('returns null when required env vars are missing, malformed, or padded', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(getVapidConfig({})).toBeNull();
     expect(
       getVapidConfig({
@@ -56,13 +61,28 @@ describe('getVapidConfig', () => {
         VAPID_SUBJECT: 'invalid-subject',
       }),
     ).toBeNull();
-  });
-
-  it('returns parsed config for valid mailto: or https:// subject', () => {
     expect(
       getVapidConfig({
-        VAPID_PUBLIC_KEY: ' pub ',
-        VAPID_PRIVATE_KEY: ' priv ',
+        VAPID_PUBLIC_KEY: 'pub=',
+        VAPID_PRIVATE_KEY: 'priv',
+        VAPID_SUBJECT: 'mailto:ops@example.com',
+      }),
+    ).toBeNull();
+    expect(
+      getVapidConfig({
+        VAPID_PUBLIC_KEY: 'pub with space',
+        VAPID_PRIVATE_KEY: 'priv',
+        VAPID_SUBJECT: 'mailto:ops@example.com',
+      }),
+    ).toBeNull();
+    errorSpy.mockRestore();
+  });
+
+  it('returns trimmed config for valid mailto: or https:// subject', () => {
+    expect(
+      getVapidConfig({
+        VAPID_PUBLIC_KEY: ' pub\n',
+        VAPID_PRIVATE_KEY: ' priv\r\n',
         VAPID_SUBJECT: ' mailto:ops@example.com ',
       }),
     ).toEqual({
@@ -70,6 +90,36 @@ describe('getVapidConfig', () => {
       privateKey: 'priv',
       subject: 'mailto:ops@example.com',
     });
+  });
+});
+
+describe('web-push v4 request generation', () => {
+  it('generates aes128gcm request with TTL 60, Urgency high, and valid ES256 VAPID header', () => {
+    const vapid = generateVAPIDKeys();
+    const curve = crypto.createECDH('prime256v1');
+    const pub = curve.generateKeys().toString('base64url');
+    const auth = crypto.randomBytes(16).toString('base64url');
+
+    const details = generateRequestDetails(
+      { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: pub, auth } },
+      JSON.stringify(buildTestPushPayload()),
+      {
+        vapidDetails: {
+          subject: 'mailto:alerts@pingjar.example',
+          publicKey: vapid.publicKey,
+          privateKey: vapid.privateKey,
+        },
+        TTL: TEST_PUSH_TTL_SECONDS,
+        urgency: 'high',
+      },
+    );
+
+    expect(details.method).toBe('POST');
+    expect(details.headers.TTL).toBe(60);
+    expect(details.headers.Urgency).toBe('high');
+    expect(details.headers['Content-Encoding']).toBe('aes128gcm');
+    expect(details.headers.Authorization).toMatch(/^vapid t=/);
+    expect(details.body.length).toBeGreaterThan(0);
   });
 });
 
@@ -156,32 +206,48 @@ describe('isExpiredPushError & sendPushBatch', () => {
     expect(isExpiredPushError(null)).toBe(false);
   });
 
-  it('prunes 404/410 subscriptions while keeping valid and transient-error subscriptions', async () => {
+  it('prunes 404/410 subscriptions, counts only HTTP 2xx as sent, passes TTL/urgency, and logs safely', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const subs = [
       makeSubscription('s-ok', 'https://push.example/ok'),
       makeSubscription('s-404', 'https://push.example/404'),
       makeSubscription('s-410', 'https://push.example/410'),
       makeSubscription('s-500', 'https://push.example/500'),
+      makeSubscription('s-non2xx-resolve', 'https://push.example/403-resolved'),
     ];
     const deleteByIds = vi.fn<(ids: readonly string[]) => Promise<void>>(async () => {});
-    const sendNotification = vi.fn(async (sub: { endpoint: string }) => {
+    const sendNotification = vi.fn<SendNotificationFn>(async (sub) => {
       if (sub.endpoint.endsWith('/404')) throw Object.assign(new Error('Gone'), { statusCode: 404 });
       if (sub.endpoint.endsWith('/410')) throw Object.assign(new Error('Gone'), { statusCode: 410 });
       if (sub.endpoint.endsWith('/500')) throw Object.assign(new Error('Oops'), { statusCode: 500 });
+      if (sub.endpoint.endsWith('/403-resolved')) return { statusCode: 403 };
+      return { statusCode: 201 };
     });
 
     const summary = await sendPushBatch(subs, buildTestPushPayload(), {
       vapidConfig: VAPID,
       sendNotification,
       deleteByIds,
+      ttlSeconds: TEST_PUSH_TTL_SECONDS,
+      urgency: 'high',
     });
 
+    expect(summary.attempted).toBe(5);
     expect(summary.sent).toBe(1);
-    expect(summary.failed).toBe(3);
+    expect(summary.failed).toBe(4);
     expect(summary.pruned).toBe(2);
     expect(summary.prunedIds.sort()).toEqual(['s-404', 's-410']);
+    expect(summary.errorStatusCodes).toEqual([403, 404, 410, 500]);
     expect(deleteByIds).toHaveBeenCalledTimes(1);
     expect(deleteByIds.mock.calls[0]?.[0]?.slice().sort()).toEqual(['s-404', 's-410']);
+    expect(sendNotification.mock.calls[0]?.[2]).toMatchObject({ TTL: 60, urgency: 'high' });
+
+    // Logs must never contain the full endpoint path or VAPID secret.
+    const logBlob = JSON.stringify(errorSpy.mock.calls);
+    expect(logBlob).not.toContain('/404');
+    expect(logBlob).not.toContain('/410');
+    expect(logBlob).not.toContain(VAPID.privateKey);
+    errorSpy.mockRestore();
   });
 });
 
@@ -267,15 +333,17 @@ describe('/api/push handler', () => {
     expect(badRes.status).toBe(400);
   });
 
-  it('sends test push, prunes expired endpoints, and enforces per-user cooldown', async () => {
+  it('sends test push with TTL 60 & urgency high, surfaces errorStatusCodes, prunes expired endpoints, and enforces cooldown', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = makePushStore([
       makeSubscription('s-live', 'https://push.example/live', 'u-test-1'),
       makeSubscription('s-dead', 'https://push.example/dead', 'u-test-1'),
     ]);
-    const sendNotification = vi.fn(async (sub: { endpoint: string }) => {
+    const sendNotification = vi.fn<SendNotificationFn>(async (sub) => {
       if (sub.endpoint.endsWith('/dead')) {
         throw Object.assign(new Error('Expired'), { statusCode: 410 });
       }
+      return { statusCode: 201 };
     });
 
     const first = await handlePushPost(
@@ -294,7 +362,15 @@ describe('/api/push handler', () => {
     );
 
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ ok: true, sent: 1, failed: 1, pruned: 1 });
+    expect(await first.json()).toEqual({
+      ok: true,
+      attempted: 2,
+      sent: 1,
+      failed: 1,
+      pruned: 1,
+      errorStatusCodes: [410],
+    });
+    expect(sendNotification.mock.calls[0]?.[2]).toMatchObject({ TTL: 60, urgency: 'high' });
     expect(store.deleteSubscriptionsByIds).toHaveBeenCalledWith(['s-dead']);
 
     const tooSoon = await handlePushPost(
@@ -313,6 +389,37 @@ describe('/api/push handler', () => {
     );
     expect(tooSoon.status).toBe(429);
     expect(tooSoon.headers.get('Retry-After')).toBe('10');
+    errorSpy.mockRestore();
+  });
+
+  it('returns 502 with VAPID mismatch hint when push service rejects with 403', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = makePushStore([
+      makeSubscription('s-bad-key', 'https://fcm.googleapis.com/fcm/send/bad', 'u-test-403'),
+    ]);
+    const res = await handlePushPost(
+      new Request('https://pingjar.example/api/push', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'test' }),
+      }),
+      {
+        getUser: async () => ({ id: 'u-test-403', email: null }),
+        store,
+        vapidConfig: VAPID,
+        sendNotification: vi.fn(async () => {
+          throw Object.assign(new Error('Forbidden'), { statusCode: 403 });
+        }),
+        now: () => 2_000_000,
+      },
+    );
+
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { ok: boolean; errorStatusCodes: number[]; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.errorStatusCodes).toEqual([403]);
+    expect(body.error).toContain('VAPID');
+    errorSpy.mockRestore();
   });
 
   it('deletes only the caller-owned subscription by endpoint', async () => {

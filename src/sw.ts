@@ -69,15 +69,16 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag,
-      data: { url },
-    }),
-  );
+  const notificationOptions: NotificationOptions & { renotify?: boolean } = {
+    body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag,
+    renotify: true,
+    data: { url },
+  };
+
+  event.waitUntil(self.registration.showNotification(title, notificationOptions));
 });
 
 self.addEventListener('notificationclick', (event) => {

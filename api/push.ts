@@ -6,6 +6,7 @@ import {
   getVapidConfig,
   pushSubscriptionSchema,
   sendPushBatch,
+  TEST_PUSH_TTL_SECONDS,
   validatePushEndpoint,
   type PushStore,
   type SendNotificationFn,
@@ -161,19 +162,28 @@ export async function handlePushPost(
       vapidConfig,
       sendNotification: deps.sendNotification,
       deleteByIds: (ids) => store.deleteSubscriptionsByIds(ids),
+      ttlSeconds: TEST_PUSH_TTL_SECONDS,
+      urgency: 'high',
     });
 
     if (result.sent === 0) {
+      const errorMessage =
+        result.errorStatusCodes.includes(403)
+          ? 'Push service rejected the VAPID key (check that VITE_VAPID_PUBLIC_KEY and VAPID_PUBLIC_KEY match).'
+          : result.pruned > 0
+            ? 'Your saved push subscription expired. Disable and re-enable notifications.'
+            : 'Could not deliver the test push notification.';
       return Response.json(
         {
           ok: false,
+          attempted: result.attempted,
           sent: result.sent,
           failed: result.failed,
           pruned: result.pruned,
-          error:
-            result.pruned > 0
-              ? 'Your saved push subscription expired. Disable and re-enable notifications.'
-              : 'Could not deliver the test push notification.',
+          ...(result.errorStatusCodes.length > 0
+            ? { errorStatusCodes: result.errorStatusCodes }
+            : {}),
+          error: errorMessage,
         },
         { status: 502, headers: { 'Cache-Control': 'no-store' } },
       );
@@ -182,9 +192,13 @@ export async function handlePushPost(
     return Response.json(
       {
         ok: true,
+        attempted: result.attempted,
         sent: result.sent,
         failed: result.failed,
         pruned: result.pruned,
+        ...(result.errorStatusCodes.length > 0
+          ? { errorStatusCodes: result.errorStatusCodes }
+          : {}),
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } },
     );

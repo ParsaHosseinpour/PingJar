@@ -37,10 +37,12 @@ export interface PushMonitorInput {
 }
 
 export interface PushDeliverySummary {
+  attempted: number;
   sent: number;
   failed: number;
   pruned: number;
   prunedIds: string[];
+  errorStatusCodes: number[];
 }
 
 export interface PushStore {
@@ -56,15 +58,19 @@ export interface PushStore {
   deleteSubscriptionsByIds(ids: readonly string[]): Promise<void>;
 }
 
+export type PushUrgency = 'very-low' | 'low' | 'normal' | 'high';
+
 export type SendNotificationFn = (
   subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
   payload: string,
-  options: { vapidDetails: VapidConfig; TTL: number },
+  options: { vapidDetails: VapidConfig; TTL: number; urgency: PushUrgency },
 ) => Promise<unknown>;
 
 const MAX_SUBSCRIPTIONS_PER_DISPATCH = 20;
 const BASE64URL_REGEX = /^[A-Za-z0-9_-]+={0,2}$/;
-const PUSH_TTL_SECONDS = 3600;
+const VAPID_KEY_REGEX = /^[A-Za-z0-9_-]+$/;
+export const DEFAULT_ALERT_TTL_SECONDS = 3600;
+export const TEST_PUSH_TTL_SECONDS = 60;
 
 export const pushSubscriptionSchema = z.object({
   endpoint: z.string().trim().min(1, 'Push endpoint is required.').max(2048),
@@ -103,6 +109,10 @@ export function getVapidConfig(env: NodeJS.ProcessEnv = process.env): VapidConfi
 
   if (!publicKey || !privateKey || !subject) return null;
   if (!subject.startsWith('mailto:') && !subject.startsWith('https://')) return null;
+  if (!VAPID_KEY_REGEX.test(publicKey) || !VAPID_KEY_REGEX.test(privateKey)) {
+    console.error('Invalid VAPID key format: expected unpadded base64url strings.');
+    return null;
+  }
 
   return { publicKey, privateKey, subject };
 }
@@ -169,14 +179,27 @@ export function buildTestPushPayload(): PushPayload {
   };
 }
 
+function getNumericStatusCode(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('statusCode' in value)) {
+    return null;
+  }
+  const statusCode = (value as { statusCode?: unknown }).statusCode;
+  return typeof statusCode === 'number' && Number.isInteger(statusCode) ? statusCode : null;
+}
+
+function safeEndpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return 'invalid-host';
+  }
+}
+
 /**
  * Detects expired/unsubscribed push endpoints (`404 Not Found` / `410 Gone`).
  */
 export function isExpiredPushError(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null || !('statusCode' in err)) {
-    return false;
-  }
-  const statusCode = (err as { statusCode?: unknown }).statusCode;
+  const statusCode = getNumericStatusCode(err);
   return statusCode === 404 || statusCode === 410;
 }
 
@@ -184,7 +207,8 @@ const defaultSendNotification: SendNotificationFn = (subscription, payload, opti
   webpushSendNotification(subscription, payload, options);
 
 /**
- * Sends a JSON Web Push payload to each subscription, pruning any returning HTTP 404/410.
+ * Sends a JSON Web Push payload to each subscription, verifying HTTP 2xx outcomes,
+ * logging safe failure metadata (host + statusCode only), and pruning HTTP 404/410 rows.
  */
 export async function sendPushBatch(
   subscriptions: readonly PushSubscriptionRecord[],
@@ -193,38 +217,72 @@ export async function sendPushBatch(
     vapidConfig?: VapidConfig | null;
     sendNotification?: SendNotificationFn;
     deleteByIds?: (ids: readonly string[]) => Promise<void>;
+    ttlSeconds?: number;
+    urgency?: PushUrgency;
   } = {},
 ): Promise<PushDeliverySummary> {
   const vapidConfig = deps.vapidConfig === undefined ? getVapidConfig() : deps.vapidConfig;
   if (!vapidConfig || subscriptions.length === 0) {
-    return { sent: 0, failed: 0, pruned: 0, prunedIds: [] };
+    return {
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+      pruned: 0,
+      prunedIds: [],
+      errorStatusCodes: [],
+    };
   }
 
   const sendFn = deps.sendNotification ?? defaultSendNotification;
   const serialized = JSON.stringify(payload);
+  const ttlSeconds = deps.ttlSeconds ?? DEFAULT_ALERT_TTL_SECONDS;
+  const urgency = deps.urgency ?? 'high';
   const targets = subscriptions.slice(0, MAX_SUBSCRIPTIONS_PER_DISPATCH);
 
   let sent = 0;
   let failed = 0;
   const prunedIds: string[] = [];
+  const statusCodes = new Set<number>();
 
   await Promise.all(
     targets.map(async (sub) => {
       try {
-        await sendFn(
+        const result = await sendFn(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
           serialized,
-          { vapidDetails: vapidConfig, TTL: PUSH_TTL_SECONDS },
+          { vapidDetails: vapidConfig, TTL: ttlSeconds, urgency },
         );
+        const statusCode = getNumericStatusCode(result);
+        if (statusCode !== null && (statusCode < 200 || statusCode >= 300)) {
+          failed += 1;
+          statusCodes.add(statusCode);
+          if (statusCode === 404 || statusCode === 410) {
+            prunedIds.push(sub.id);
+          }
+          console.error('Web Push delivery returned non-2xx status:', {
+            host: safeEndpointHost(sub.endpoint),
+            statusCode,
+          });
+          return;
+        }
         sent += 1;
       } catch (err) {
         failed += 1;
+        const statusCode = getNumericStatusCode(err);
+        if (statusCode !== null) {
+          statusCodes.add(statusCode);
+        }
         if (isExpiredPushError(err)) {
           prunedIds.push(sub.id);
         }
+        console.error('Web Push delivery failed:', {
+          host: safeEndpointHost(sub.endpoint),
+          statusCode,
+          errorName: err instanceof Error ? err.name : 'UnknownError',
+        });
       }
     }),
   );
@@ -238,10 +296,12 @@ export async function sendPushBatch(
   }
 
   return {
+    attempted: targets.length,
     sent,
     failed,
     pruned: prunedIds.length,
     prunedIds,
+    errorStatusCodes: [...statusCodes].sort((a, b) => a - b),
   };
 }
 
