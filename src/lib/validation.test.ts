@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+import {
+  alertChannelFormSchema,
+  monitorFormSchema,
+  slugSchema,
+  statusPageFormSchema,
+  validateClientUrl,
+} from './validation';
+
+describe('validateClientUrl', () => {
+  it('accepts standard HTTP(S) URLs on ports 80 and 443', () => {
+    expect(validateClientUrl('https://api.example.com/health').ok).toBe(true);
+    expect(validateClientUrl('http://example.com:80/').ok).toBe(true);
+    expect(validateClientUrl('https://example.com:443/').ok).toBe(true);
+  });
+
+  it.each([
+    'ftp://example.com',
+    'https://user:pass@example.com',
+    'http://example.com:8080',
+    'https://example.com:8443',
+    'http://localhost/',
+    'http://app.local/',
+    'http://internal-service/',
+  ])('rejects %s', (url) => {
+    expect(validateClientUrl(url).ok).toBe(false);
+  });
+});
+
+describe('schemas', () => {
+  it('coerces and validates monitor form values', () => {
+    const parsed = monitorFormSchema.parse({
+      name: '  API  ',
+      url: 'https://example.com/health',
+      expected_status: '204',
+      timeout_ms: '8000',
+      is_public: true,
+      show_url_publicly: false,
+      is_paused: false,
+    });
+    expect(parsed.name).toBe('API');
+    expect(parsed.expected_status).toBe(204);
+    expect(parsed.timeout_ms).toBe(8000);
+  });
+
+  it('rejects out-of-bounds monitor timeouts', () => {
+    const res = monitorFormSchema.safeParse({
+      name: 'API',
+      url: 'https://example.com',
+      expected_status: 200,
+      timeout_ms: 500,
+      is_public: false,
+      show_url_publicly: false,
+      is_paused: false,
+    });
+    expect(res.success).toBe(false);
+  });
+
+  it('validates status page slugs and descriptions', () => {
+    expect(slugSchema.safeParse('My-App-1').success).toBe(true);
+    expect(slugSchema.safeParse('ab').success).toBe(false);
+    expect(slugSchema.safeParse('-bad').success).toBe(false);
+    expect(
+      statusPageFormSchema.safeParse({
+        slug: 'acme-status',
+        title: 'Acme Status',
+        description: 'Live status',
+        is_enabled: true,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('validates alert channel payloads with SSRF URL pre-check', () => {
+    expect(
+      alertChannelFormSchema.safeParse({
+        name: 'Discord Ops',
+        channel_type: 'discord',
+        webhook_url: 'https://discord.com/api/webhooks/123/abc',
+        is_enabled: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      alertChannelFormSchema.safeParse({
+        name: 'Bad Port',
+        channel_type: 'webhook',
+        webhook_url: 'https://example.com:8443/hook',
+        is_enabled: true,
+      }).success,
+    ).toBe(false);
+  });
+});

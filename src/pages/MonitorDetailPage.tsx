@@ -1,0 +1,361 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Globe, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { AppShell } from '../components/AppShell';
+import { LatencyChart } from '../components/LatencyChart';
+import { MonitorFormModal } from '../components/MonitorFormModal';
+import { StatusPill } from '../components/StatusPill';
+import { UptimeBar30d } from '../components/UptimeBar30d';
+import { supabase } from '../lib/supabase';
+import type {
+  IncidentRecord,
+  MonitorCheckRecord,
+  MonitorDailyRollupRecord,
+  MonitorRecord,
+} from '../lib/types';
+import {
+  buildLast30dBars,
+  computeAverageLatency,
+  computeOverallUptime,
+  formatDuration,
+  formatLatency,
+  formatRelativeTime,
+} from '../lib/uptime';
+import type { MonitorFormValues } from '../lib/validation';
+
+function formatTimestamp(iso: string): string {
+  return `${new Date(iso).toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+}
+
+export function MonitorDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+
+  const [monitor, setMonitor] = useState<MonitorRecord | null>(null);
+  const [checks, setChecks] = useState<MonitorCheckRecord[]>([]);
+  const [rollups, setRollups] = useState<MonitorDailyRollupRecord[]>([]);
+  const [incidents, setIncidents] = useState<IncidentRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const fetchDetail = useCallback(async () => {
+    if (!supabase || !id) return null;
+    const since14d = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const since30dDay = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+
+    const [monRes, checksRes, rollupsRes, incidentsRes] = await Promise.all([
+      supabase.from('monitors').select('*').eq('id', id).maybeSingle(),
+      supabase
+        .from('monitor_checks')
+        .select('*')
+        .eq('monitor_id', id)
+        .gte('checked_at', since14d)
+        .order('checked_at', { ascending: false })
+        .limit(500),
+      supabase
+        .from('monitor_daily_rollups')
+        .select('*')
+        .eq('monitor_id', id)
+        .gte('day', since30dDay)
+        .order('day', { ascending: true }),
+      supabase
+        .from('incidents')
+        .select('*')
+        .eq('monitor_id', id)
+        .order('opened_at', { ascending: false })
+        .limit(50),
+    ]);
+
+    return { monRes, checksRes, rollupsRes, incidentsRes };
+  }, [id]);
+
+  const applyDetail = useCallback(
+    (payload: NonNullable<Awaited<ReturnType<typeof fetchDetail>>>) => {
+      if (payload.monRes.error) {
+        setError(payload.monRes.error.message);
+      } else if (!payload.monRes.data) {
+        setError('Monitor not found.');
+        setMonitor(null);
+      } else {
+        setError(null);
+        setMonitor(payload.monRes.data as MonitorRecord);
+      }
+
+      if (!payload.checksRes.error) setChecks((payload.checksRes.data ?? []) as MonitorCheckRecord[]);
+      if (!payload.rollupsRes.error) {
+        setRollups((payload.rollupsRes.data ?? []) as MonitorDailyRollupRecord[]);
+      }
+      if (!payload.incidentsRes.error) {
+        setIncidents((payload.incidentsRes.data ?? []) as IncidentRecord[]);
+      }
+      setLoading(false);
+    },
+    [],
+  );
+
+  const loadDetail = useCallback(async () => {
+    const payload = await fetchDetail();
+    if (payload) applyDetail(payload);
+  }, [fetchDetail, applyDetail]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDetail().then((payload) => {
+      if (!cancelled && payload) applyDetail(payload);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchDetail, applyDetail]);
+
+  const bars30d = useMemo(() => buildLast30dBars(rollups, checks), [rollups, checks]);
+  const uptime30d = useMemo(() => computeOverallUptime(bars30d), [bars30d]);
+  const avgLatency = useMemo(() => computeAverageLatency(checks), [checks]);
+
+  const handleSave = async (values: MonitorFormValues, editingId: string | null) => {
+    if (!supabase || !editingId) return;
+    const { error: updateError } = await supabase
+      .from('monitors')
+      .update({
+        name: values.name,
+        url: values.url,
+        expected_status: values.expected_status,
+        timeout_ms: values.timeout_ms,
+        is_public: values.is_public,
+        show_url_publicly: values.show_url_publicly,
+        is_paused: values.is_paused,
+      })
+      .eq('id', editingId);
+    if (updateError) throw new Error(updateError.message);
+    await loadDetail();
+  };
+
+  const handleTogglePause = async () => {
+    if (!supabase || !monitor) return;
+    const { error: updateError } = await supabase
+      .from('monitors')
+      .update({ is_paused: !monitor.is_paused })
+      .eq('id', monitor.id);
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    await loadDetail();
+  };
+
+  const handleDelete = async () => {
+    if (!supabase || !monitor) return;
+    if (!window.confirm(`Delete "${monitor.name}" and all recorded checks/incidents?`)) return;
+    const { error: deleteError } = await supabase.from('monitors').delete().eq('id', monitor.id);
+    if (deleteError) {
+      setError(deleteError.message);
+      return;
+    }
+    navigate('/dashboard', { replace: true });
+  };
+
+  return (
+    <AppShell>
+      <Link
+        to="/dashboard"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted hover:text-ink"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        Back to monitors
+      </Link>
+
+      {loading ? (
+        <p className="py-12 text-center font-mono text-sm text-ink-muted">Loading monitor...</p>
+      ) : error && !monitor ? (
+        <div role="alert" className="jar-card mt-5 p-6 text-sm text-down">
+          {error}
+        </div>
+      ) : monitor ? (
+        <div className="mt-4 space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-2xl font-bold tracking-tight">{monitor.name}</h1>
+                <StatusPill status={monitor.current_status} />
+                {monitor.is_public && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                    <Globe className="h-3 w-3" aria-hidden="true" />
+                    Public
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 break-all font-mono text-xs text-ink-muted">{monitor.url}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleTogglePause()}
+                className="jar-button bg-surface px-3 py-1.5 text-xs text-ink"
+              >
+                {monitor.is_paused ? (
+                  <>
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    Resume
+                  </>
+                ) : (
+                  <>
+                    <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                    Pause
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="jar-button bg-surface px-3 py-1.5 text-xs text-ink"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                className="jar-button bg-down-tint px-3 py-1.5 text-xs text-down"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Delete
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div role="alert" className="rounded-lg border-[1.5px] border-down bg-down-tint px-4 py-2 text-sm text-down">
+              {error}
+            </div>
+          )}
+
+          {/* Metrics strip */}
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            {[
+              { label: '30d uptime', value: uptime30d !== null ? `${uptime30d.toFixed(2)}%` : '—' },
+              { label: 'Latest latency', value: formatLatency(monitor.last_latency_ms) },
+              { label: 'Avg (14d raw)', value: formatLatency(avgLatency) },
+              { label: 'Expect / timeout', value: `${monitor.expected_status} · ${monitor.timeout_ms}ms` },
+              { label: 'Last checked', value: formatRelativeTime(monitor.last_checked_at) },
+            ].map((item) => (
+              <div key={item.label} className="jar-card px-3.5 py-3">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                  {item.label}
+                </p>
+                <p className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                  {item.value}
+                </p>
+              </div>
+            ))}
+          </section>
+
+          {/* 30-day rollup bar */}
+          <section className="jar-card p-5">
+            <h2 className="mb-3 text-base font-bold">Uptime history (30 days)</h2>
+            <UptimeBar30d bars={bars30d} overallUptimePct={uptime30d} />
+          </section>
+
+          {/* 14-day raw latency chart */}
+          <section className="jar-card p-5">
+            <h2 className="mb-3 text-base font-bold">Latency (last 14 days raw)</h2>
+            <LatencyChart checks={checks} />
+          </section>
+
+          {/* Incident log */}
+          <section className="jar-card p-5">
+            <h2 className="text-base font-bold">Incident log</h2>
+            {incidents.length === 0 ? (
+              <p className="mt-2 text-sm text-ink-muted">No incidents recorded for this monitor.</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line font-mono uppercase text-ink-muted">
+                      <th className="py-2 pr-3">State</th>
+                      <th className="py-2 pr-3">Summary</th>
+                      <th className="py-2 pr-3">Opened</th>
+                      <th className="py-2 pr-3">Duration</th>
+                      <th className="py-2">Alert</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {incidents.map((incident) => (
+                      <tr key={incident.id}>
+                        <td className="py-2.5 pr-3">
+                          <StatusPill
+                            status={incident.resolved_at ? 'up' : 'down'}
+                            label={incident.resolved_at ? 'Resolved' : 'Open'}
+                          />
+                        </td>
+                        <td className="py-2.5 pr-3 text-ink">{incident.summary}</td>
+                        <td className="py-2.5 pr-3 font-mono text-ink-muted tabular-nums">
+                          {formatTimestamp(incident.opened_at)}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-ink tabular-nums">
+                          {formatDuration(incident.opened_at, incident.resolved_at)}
+                        </td>
+                        <td className="py-2.5 font-mono text-ink-muted">{incident.alert_status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Recent checks table */}
+          <section className="jar-card p-5">
+            <h2 className="text-base font-bold">Recent checks (latest 50)</h2>
+            {checks.length === 0 ? (
+              <p className="mt-2 text-sm text-ink-muted">
+                No checks yet. GitHub Actions invokes the runner roughly every 5 minutes.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line font-mono uppercase text-ink-muted">
+                      <th className="py-2 pr-3">Time</th>
+                      <th className="py-2 pr-3">Result</th>
+                      <th className="py-2 pr-3">HTTP</th>
+                      <th className="py-2 pr-3">Latency</th>
+                      <th className="py-2 pr-3">Attempts</th>
+                      <th className="py-2">Error</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line font-mono tabular-nums">
+                    {checks.slice(0, 50).map((check) => (
+                      <tr key={check.id}>
+                        <td className="py-2 pr-3 text-ink-muted">
+                          {formatTimestamp(check.checked_at)}
+                        </td>
+                        <td className={`py-2 pr-3 font-semibold ${check.is_up ? 'text-up' : 'text-down'}`}>
+                          {check.is_up ? 'UP' : 'DOWN'}
+                        </td>
+                        <td className="py-2 pr-3 text-ink">{check.status_code ?? '—'}</td>
+                        <td className="py-2 pr-3 text-ink">{formatLatency(check.latency_ms)}</td>
+                        <td className="py-2 pr-3 text-ink-muted">{check.attempts}</td>
+                        <td className="py-2 text-down">{check.error ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <MonitorFormModal
+            open={modalOpen}
+            initialMonitor={monitor}
+            onClose={() => setModalOpen(false)}
+            onSave={handleSave}
+          />
+        </div>
+      ) : null}
+    </AppShell>
+  );
+}
