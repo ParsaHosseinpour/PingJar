@@ -1,8 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ShieldAlert, X } from 'lucide-react';
+import { ChevronDown, ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import type { MonitorRecord } from '../lib/types';
-import { monitorFormSchema, type MonitorFormValues } from '../lib/validation';
+import {
+  monitorFormSchema,
+  normalizeMonitorUrl,
+  type MonitorFormValues,
+} from '../lib/validation';
 import { MorphButton, type MorphPhase } from './MorphButton';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -34,7 +38,7 @@ function MonitorFormDialog({
 }: MonitorFormDialogProps) {
   const { session } = useAuth();
   const [name, setName] = useState(initialMonitor?.name ?? '');
-  const [url, setUrl] = useState(initialMonitor?.url ?? 'https://');
+  const [url, setUrl] = useState(initialMonitor?.url ?? '');
   const [expectedStatus, setExpectedStatus] = useState(
     String(initialMonitor?.expected_status ?? 200),
   );
@@ -44,9 +48,16 @@ function MonitorFormDialog({
     initialMonitor?.show_url_publicly ?? false,
   );
   const [isPaused, setIsPaused] = useState(initialMonitor?.is_paused ?? false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savePhase, setSavePhase] = useState<MorphPhase>('idle');
   const [urlCheck, setUrlCheck] = useState<UrlCheckState>({ phase: 'idle', message: null });
+
+  const hasCustomAdvanced =
+    expectedStatus !== '200' ||
+    timeoutMs !== '10000' ||
+    showUrlPublicly ||
+    isPaused;
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -62,7 +73,14 @@ function MonitorFormDialog({
       return;
     }
 
-    setUrlCheck({ phase: 'loading', message: 'Running SSRF & DNS check…' });
+    const normalized = normalizeMonitorUrl(url);
+    if (!normalized) {
+      setUrlCheck({ phase: 'error', message: 'Enter a website address first.' });
+      return;
+    }
+    setUrl(normalized);
+
+    setUrlCheck({ phase: 'loading', message: 'Checking URL safety…' });
     try {
       const response = await fetch('/api/monitors/check-url', {
         method: 'POST',
@@ -70,7 +88,7 @@ function MonitorFormDialog({
           'content-type': 'application/json',
           authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url: normalized }),
       });
       const data = (await response.json()) as {
         ok?: boolean;
@@ -81,16 +99,16 @@ function MonitorFormDialog({
       if (data.ok) {
         setUrlCheck({
           phase: 'success',
-          message: `Allowed (${data.hostname}:${data.port} passed SSRF & DNS checks).`,
+          message: `Ready to monitor (${data.hostname}).`,
         });
       } else {
         setUrlCheck({
           phase: 'error',
-          message: data.error ?? 'URL failed SSRF validation.',
+          message: data.error ?? 'URL is not allowed.',
         });
       }
     } catch {
-      setUrlCheck({ phase: 'error', message: 'Could not reach /api/monitors/check-url.' });
+      setUrlCheck({ phase: 'error', message: 'Could not reach safety check right now.' });
     }
   };
 
@@ -98,9 +116,14 @@ function MonitorFormDialog({
     event.preventDefault();
     setError(null);
 
+    const normalizedUrl = normalizeMonitorUrl(url);
+    if (normalizedUrl !== url) {
+      setUrl(normalizedUrl);
+    }
+
     const parsed = monitorFormSchema.safeParse({
       name,
-      url,
+      url: normalizedUrl,
       expected_status: expectedStatus,
       timeout_ms: timeoutMs,
       is_public: isPublic,
@@ -141,10 +164,10 @@ function MonitorFormDialog({
         <div className="flex items-start justify-between gap-4 border-b border-line pb-3.5">
           <div className="min-w-0">
             <h2 id="monitor-modal-title" className="text-lg font-semibold tracking-tight">
-              {initialMonitor ? 'Edit monitor' : 'Add HTTP(S) monitor'}
+              {initialMonitor ? 'Edit monitor' : 'Add monitor'}
             </h2>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Ports 80 and 443 only. Server re-validates DNS and redirects on every check.
+              Enter any website or API URL. We&apos;ll add https:// automatically if needed.
             </p>
           </div>
           <button
@@ -178,7 +201,7 @@ function MonitorFormDialog({
               maxLength={80}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Acme API"
+              placeholder="My website"
               className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
             />
           </div>
@@ -192,16 +215,20 @@ function MonitorFormDialog({
                 type="button"
                 variant="quiet"
                 phase={urlCheck.phase}
-                idleLabel="Check URL safety"
+                idleLabel="Test URL"
                 loadingLabel="Checking…"
-                successLabel="URL allowed"
+                successLabel="URL OK"
                 errorLabel="Blocked — retry"
                 onClick={() => void handleCheckUrl()}
               />
             </div>
             <input
               id="mon-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
               maxLength={2048}
               value={url}
@@ -209,7 +236,7 @@ function MonitorFormDialog({
                 setUrl(e.target.value);
                 setUrlCheck({ phase: 'idle', message: null });
               }}
-              placeholder="https://api.example.com/health"
+              placeholder="mysite.com"
               className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-xs text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
             />
             {urlCheck.message && (
@@ -226,42 +253,7 @@ function MonitorFormDialog({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="mon-status" className="block text-xs font-medium text-ink">
-                Expected HTTP status
-              </label>
-              <input
-                id="mon-status"
-                type="number"
-                min={100}
-                max={599}
-                required
-                value={expectedStatus}
-                onChange={(e) => setExpectedStatus(e.target.value)}
-                className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:bg-surface focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="mon-timeout" className="block text-xs font-medium text-ink">
-                Timeout (ms)
-              </label>
-              <input
-                id="mon-timeout"
-                type="number"
-                min={1000}
-                max={15000}
-                step={500}
-                required
-                value={timeoutMs}
-                onChange={(e) => setTimeoutMs(e.target.value)}
-                className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:bg-surface focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-3.5 rounded-[5px] border border-line bg-canvas p-3.5">
+          <div className="rounded-[5px] border border-line bg-canvas p-3.5">
             <ToggleSwitch
               id="mon-public"
               checked={isPublic}
@@ -270,35 +262,105 @@ function MonitorFormDialog({
                 if (!next) setShowUrlPublicly(false);
               }}
               label="Show on public status page"
-              description="Only name, status, uptime bars, and latency appear unless you opt in below."
+              description="Shares name, status, uptime bars, and response time on your /status page."
             />
+          </div>
 
-            {isPublic && (
-              <div className="border-t border-line pt-3">
-                <ToggleSwitch
-                  id="mon-show-host"
-                  checked={showUrlPublicly}
-                  onChange={setShowUrlPublicly}
-                  label="Display sanitized hostname"
-                  description="Shows host only — never paths or query strings."
-                />
-              </div>
-            )}
+          {/* Collapsible Advanced options */}
+          <div className="rounded-[5px] border border-line bg-surface">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              aria-controls="mon-advanced-panel"
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-ink transition-colors hover:bg-canvas"
+            >
+              <span className="inline-flex items-center gap-2">
+                Advanced options
+                {hasCustomAdvanced && !advancedOpen && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-ink"
+                    aria-label="Customized"
+                    title="Customized"
+                  />
+                )}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-200 ${
+                  advancedOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
 
-            {initialMonitor && (
-              <div className="border-t border-line pt-3">
-                <ToggleSwitch
-                  id="mon-paused"
-                  checked={isPaused}
-                  onChange={setIsPaused}
-                  label="Pause checks"
-                  description="Skipped by the runner without opening or resolving incidents."
-                />
+            {advancedOpen && (
+              <div
+                id="mon-advanced-panel"
+                className="pj-fade-in space-y-4 border-t border-line bg-canvas/50 p-3.5"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="mon-status" className="block text-xs font-medium text-ink">
+                      Expected HTTP status
+                    </label>
+                    <input
+                      id="mon-status"
+                      type="number"
+                      min={100}
+                      max={599}
+                      required
+                      value={expectedStatus}
+                      onChange={(e) => setExpectedStatus(e.target.value)}
+                      className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="mon-timeout" className="block text-xs font-medium text-ink">
+                      Timeout (ms)
+                    </label>
+                    <input
+                      id="mon-timeout"
+                      type="number"
+                      min={1000}
+                      max={15000}
+                      step={500}
+                      required
+                      value={timeoutMs}
+                      onChange={(e) => setTimeoutMs(e.target.value)}
+                      className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {isPublic && (
+                  <div className="border-t border-line pt-3">
+                    <ToggleSwitch
+                      id="mon-show-host"
+                      checked={showUrlPublicly}
+                      onChange={setShowUrlPublicly}
+                      label="Show domain only (hide page path)"
+                      description="Hide the rest of the URL so only the domain appears on your public status page."
+                    />
+                  </div>
+                )}
+
+                {initialMonitor && (
+                  <div className="border-t border-line pt-3">
+                    <ToggleSwitch
+                      id="mon-paused"
+                      checked={isPaused}
+                      onChange={setIsPaused}
+                      label="Pause checks"
+                      description="Temporarily stop checking without opening or closing incidents."
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
             <button
               type="button"
               onClick={onClose}
@@ -309,10 +371,10 @@ function MonitorFormDialog({
             <MorphButton
               type="submit"
               phase={savePhase}
-              idleLabel={initialMonitor ? 'Save changes' : 'Create monitor'}
+              idleLabel={initialMonitor ? 'Save changes' : 'Add monitor'}
               loadingLabel="Saving…"
               successLabel="Saved"
-              errorLabel={initialMonitor ? 'Retry save' : 'Retry create'}
+              errorLabel={initialMonitor ? 'Retry save' : 'Retry'}
             />
           </div>
         </form>

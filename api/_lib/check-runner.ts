@@ -21,6 +21,7 @@ const DEFAULT_DUE_INTERVAL_MS = 4 * 60 * 1000;
 const DEFAULT_LEASE_DURATION_MS = 90 * 1000;
 const DEFAULT_BATCH_LIMIT = 100;
 const DEFAULT_RETRY_DELAY_MS = 1500;
+export const MANUAL_CHECK_COOLDOWN_MS = 60 * 1000;
 const USER_AGENT = 'PingJar/0.1 (+https://github.com/ParsaHosseinpour/PingJar)';
 
 const NON_RETRYABLE_SSRF_CODES = new Set([
@@ -54,6 +55,7 @@ export interface OpenIncidentRecord {
 
 export interface CheckRunnerStore {
   listDueMonitors(dueCutoffIso: string, limit: number): Promise<DueMonitorRecord[]>;
+  getMonitorForUser?(monitorId: string, userId: string): Promise<DueMonitorRecord | null>;
   claimMonitor(monitorId: string, nowIso: string, leaseUntilIso: string): Promise<boolean>;
   releaseLease(monitorId: string): Promise<void>;
   getOpenIncident(monitorId: string): Promise<OpenIncidentRecord | null>;
@@ -212,6 +214,22 @@ function createSupabaseStore(): CheckRunnerStore {
       return (data ?? []) as DueMonitorRecord[];
     },
 
+    async getMonitorForUser(monitorId, userId) {
+      const { data, error } = await client
+        .from('monitors')
+        .select(
+          'id, user_id, name, url, expected_status, timeout_ms, is_paused, current_status, last_checked_at, lease_until',
+        )
+        .eq('id', monitorId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(`Failed to load monitor ${monitorId}: ${error.message}`);
+      }
+      return (data as DueMonitorRecord | null) ?? null;
+    },
+
     async claimMonitor(monitorId, nowIso, leaseUntilIso) {
       const { data, error } = await client
         .from('monitors')
@@ -336,6 +354,159 @@ function createSupabaseStore(): CheckRunnerStore {
   };
 }
 
+interface SingleExecutionResult {
+  skipped: boolean;
+  outcome?: ConfirmedCheckOutcome;
+  nextStatus?: MonitorStatus;
+  checkedAt?: string;
+  incidentOpened: boolean;
+  incidentResolved: boolean;
+  alertsSent: number;
+  alertsFailed: number;
+}
+
+async function executeAndPersistMonitorCheck(
+  monitor: DueMonitorRecord,
+  context: {
+    store: CheckRunnerStore;
+    requestFn: (url: string, options?: SafeRequestOptions) => Promise<SafeResponse>;
+    deliverAlertFn: (
+      channel: AlertChannelRecord,
+      input: AlertPayloadInput,
+    ) => Promise<AlertDeliveryResult>;
+    getChannels: (userId: string) => Promise<AlertChannelRecord[]>;
+    now: () => Date;
+    sleep?: (ms: number) => Promise<void>;
+    retryDelayMs: number;
+  },
+): Promise<SingleExecutionResult> {
+  const outcome = await runWithRetry(
+    () => executeSingleAttempt(monitor, context.requestFn),
+    { retryDelayMs: context.retryDelayMs, sleep: context.sleep },
+  );
+  const checkedAtIso = context.now().toISOString();
+  const openIncident = await context.store.getOpenIncident(monitor.id);
+  const transition = computeStateTransition(
+    {
+      id: monitor.id,
+      name: monitor.name,
+      currentStatus: monitor.current_status,
+      isPaused: monitor.is_paused,
+      hasOpenIncident: openIncident !== null,
+    },
+    outcome,
+    monitor.expected_status,
+  );
+
+  if (transition.skip) {
+    await context.store.releaseLease(monitor.id);
+    return { skipped: true, incidentOpened: false, incidentResolved: false, alertsSent: 0, alertsFailed: 0 };
+  }
+
+  await context.store.insertCheck(monitor.id, outcome, checkedAtIso);
+  await context.store.updateMonitorResult(monitor.id, {
+    current_status: transition.nextStatus,
+    last_status_code: outcome.statusCode,
+    last_latency_ms: outcome.latencyMs,
+    last_error: outcome.error,
+    last_checked_at: checkedAtIso,
+    ...(transition.statusChanged ? { last_changed_at: checkedAtIso } : {}),
+    lease_until: null,
+  });
+
+  let incidentOpened = false;
+  let incidentResolved = false;
+  let alertsSent = 0;
+  let alertsFailed = 0;
+
+  let alertIncidentId: number | undefined;
+  let alertOpenedAt: string | undefined;
+  let shouldDispatchAlert = transition.alertEvent !== 'none';
+
+  if (transition.incidentAction === 'open') {
+    const opened = await context.store.openIncident(monitor.id, {
+      opened_at: checkedAtIso,
+      initial_status_code: outcome.statusCode,
+      initial_error: outcome.error,
+      last_error: outcome.error,
+      summary: transition.summary ?? 'Check failed',
+    });
+    if (opened.alreadyOpen) {
+      shouldDispatchAlert = false;
+      if (opened.id > 0) {
+        await context.store.updateIncidentError(opened.id, outcome.error);
+      }
+    } else {
+      alertIncidentId = opened.id;
+      alertOpenedAt = checkedAtIso;
+      incidentOpened = true;
+    }
+  } else if (transition.incidentAction === 'update' && openIncident) {
+    await context.store.updateIncidentError(openIncident.id, outcome.error);
+  } else if (transition.incidentAction === 'resolve' && openIncident) {
+    await context.store.resolveIncident(openIncident.id, checkedAtIso);
+    alertIncidentId = openIncident.id;
+    alertOpenedAt = openIncident.opened_at;
+    incidentResolved = true;
+  }
+
+  if (shouldDispatchAlert && transition.alertEvent !== 'none') {
+    const channels = await context.getChannels(monitor.user_id);
+    if (channels.length > 0) {
+      const alertInput: AlertPayloadInput = {
+        event: transition.alertEvent,
+        monitor: {
+          id: monitor.id,
+          name: monitor.name,
+          url: monitor.url,
+          expectedStatus: monitor.expected_status,
+        },
+        check: {
+          statusCode: outcome.statusCode,
+          latencyMs: outcome.latencyMs,
+          error: outcome.error,
+          attempts: outcome.attempts,
+          checkedAt: checkedAtIso,
+        },
+        ...(alertIncidentId !== undefined && alertOpenedAt
+          ? {
+              incident: {
+                id: alertIncidentId,
+                openedAt: alertOpenedAt,
+                resolvedAt: transition.incidentAction === 'resolve' ? checkedAtIso : null,
+                summary: transition.summary ?? 'Status changed',
+              },
+            }
+          : {}),
+      };
+
+      const deliveries = await Promise.all(
+        channels.map((channel) => context.deliverAlertFn(channel, alertInput)),
+      );
+      alertsSent = deliveries.filter((item) => item.ok).length;
+      alertsFailed = deliveries.length - alertsSent;
+
+      if (alertIncidentId !== undefined && alertIncidentId > 0) {
+        await context.store.updateIncidentAlertStatus(
+          alertIncidentId,
+          alertsSent > 0 ? 'sent' : 'failed',
+        );
+      }
+    }
+  }
+
+  return {
+    skipped: false,
+    outcome,
+    nextStatus: transition.nextStatus,
+    checkedAt: checkedAtIso,
+    incidentOpened,
+    incidentResolved,
+    alertsSent,
+    alertsFailed,
+  };
+}
+
 /**
  * Claims due monitors with a short lease, executes checks with 1 retry and bounded concurrency,
  * applies incident state transitions, and dispatches SSRF-guarded webhook alerts.
@@ -400,122 +571,26 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
     }
 
     try {
-      const outcome = await runWithRetry(
-        () => executeSingleAttempt(monitor, requestFn),
-        { retryDelayMs, sleep: deps.sleep },
-      );
-      const checkedAtIso = now().toISOString();
-      const openIncident = await store.getOpenIncident(monitor.id);
-      const transition = computeStateTransition(
-        {
-          id: monitor.id,
-          name: monitor.name,
-          currentStatus: monitor.current_status,
-          isPaused: monitor.is_paused,
-          hasOpenIncident: openIncident !== null,
-        },
-        outcome,
-        monitor.expected_status,
-      );
-
-      if (transition.skip) {
-        await store.releaseLease(monitor.id);
+      const result = await executeAndPersistMonitorCheck(monitor, {
+        store,
+        requestFn,
+        deliverAlertFn,
+        getChannels,
+        now,
+        sleep: deps.sleep,
+        retryDelayMs,
+      });
+      if (result.skipped || !result.outcome) {
         summary.skipped += 1;
         return;
       }
-
-      await store.insertCheck(monitor.id, outcome, checkedAtIso);
-      await store.updateMonitorResult(monitor.id, {
-        current_status: transition.nextStatus,
-        last_status_code: outcome.statusCode,
-        last_latency_ms: outcome.latencyMs,
-        last_error: outcome.error,
-        last_checked_at: checkedAtIso,
-        ...(transition.statusChanged ? { last_changed_at: checkedAtIso } : {}),
-        lease_until: null,
-      });
-
       summary.checked += 1;
-      if (outcome.isUp) summary.up += 1;
+      if (result.outcome.isUp) summary.up += 1;
       else summary.down += 1;
-
-      let alertIncidentId: number | undefined;
-      let alertOpenedAt: string | undefined;
-      let shouldDispatchAlert = transition.alertEvent !== 'none';
-
-      if (transition.incidentAction === 'open') {
-        const opened = await store.openIncident(monitor.id, {
-          opened_at: checkedAtIso,
-          initial_status_code: outcome.statusCode,
-          initial_error: outcome.error,
-          last_error: outcome.error,
-          summary: transition.summary ?? 'Check failed',
-        });
-        if (opened.alreadyOpen) {
-          shouldDispatchAlert = false;
-          if (opened.id > 0) {
-            await store.updateIncidentError(opened.id, outcome.error);
-          }
-        } else {
-          alertIncidentId = opened.id;
-          alertOpenedAt = checkedAtIso;
-          summary.incidentsOpened += 1;
-        }
-      } else if (transition.incidentAction === 'update' && openIncident) {
-        await store.updateIncidentError(openIncident.id, outcome.error);
-      } else if (transition.incidentAction === 'resolve' && openIncident) {
-        await store.resolveIncident(openIncident.id, checkedAtIso);
-        alertIncidentId = openIncident.id;
-        alertOpenedAt = openIncident.opened_at;
-        summary.incidentsResolved += 1;
-      }
-
-      if (shouldDispatchAlert && transition.alertEvent !== 'none') {
-        const channels = await getChannels(monitor.user_id);
-        if (channels.length > 0) {
-          const alertInput: AlertPayloadInput = {
-            event: transition.alertEvent,
-            monitor: {
-              id: monitor.id,
-              name: monitor.name,
-              url: monitor.url,
-              expectedStatus: monitor.expected_status,
-            },
-            check: {
-              statusCode: outcome.statusCode,
-              latencyMs: outcome.latencyMs,
-              error: outcome.error,
-              attempts: outcome.attempts,
-              checkedAt: checkedAtIso,
-            },
-            ...(alertIncidentId !== undefined && alertOpenedAt
-              ? {
-                  incident: {
-                    id: alertIncidentId,
-                    openedAt: alertOpenedAt,
-                    resolvedAt: transition.incidentAction === 'resolve' ? checkedAtIso : null,
-                    summary: transition.summary ?? 'Status changed',
-                  },
-                }
-              : {}),
-          };
-
-          const deliveries = await Promise.all(
-            channels.map((channel) => deliverAlertFn(channel, alertInput)),
-          );
-          const sentCount = deliveries.filter((item) => item.ok).length;
-          const failedCount = deliveries.length - sentCount;
-          summary.alertsSent += sentCount;
-          summary.alertsFailed += failedCount;
-
-          if (alertIncidentId !== undefined && alertIncidentId > 0) {
-            await store.updateIncidentAlertStatus(
-              alertIncidentId,
-              sentCount > 0 ? 'sent' : 'failed',
-            );
-          }
-        }
-      }
+      if (result.incidentOpened) summary.incidentsOpened += 1;
+      if (result.incidentResolved) summary.incidentsResolved += 1;
+      summary.alertsSent += result.alertsSent;
+      summary.alertsFailed += result.alertsFailed;
     } catch (error) {
       await store.releaseLease(monitor.id);
       throw error;
@@ -524,4 +599,99 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
 
   summary.durationMs = Math.max(0, now().getTime() - startMs);
   return summary;
+}
+
+export type SingleMonitorCheckResult =
+  | { status: 'not_found' }
+  | { status: 'paused' }
+  | { status: 'in_progress' }
+  | { status: 'cooldown'; retryAfterSec: number }
+  | {
+      status: 'checked';
+      isUp: boolean;
+      nextStatus: MonitorStatus;
+      statusCode: number | null;
+      latencyMs: number | null;
+      error: string | null;
+      attempts: 1 | 2;
+      checkedAt: string;
+    };
+
+export interface SingleCheckDeps extends CheckRunnerDeps {
+  cooldownMs?: number;
+}
+
+/**
+ * Triggers an immediate SSRF-guarded check for a single monitor owned by `userId`.
+ * Enforces a per-monitor cooldown and atomic lease claim so manual triggers cannot
+ * flood target endpoints or race the scheduled runner.
+ */
+export async function runSingleMonitorCheck(
+  monitorId: string,
+  userId: string,
+  deps: SingleCheckDeps = {},
+): Promise<SingleMonitorCheckResult> {
+  const now = deps.now ?? (() => new Date());
+  const store = deps.store ?? createSupabaseStore();
+  if (!store.getMonitorForUser) {
+    throw new Error('Store does not implement getMonitorForUser.');
+  }
+
+  const monitor = await store.getMonitorForUser(monitorId, userId);
+  if (!monitor) return { status: 'not_found' };
+  if (monitor.is_paused || monitor.current_status === 'paused') {
+    return { status: 'paused' };
+  }
+
+  const nowDate = now();
+  const cooldownMs = deps.cooldownMs ?? MANUAL_CHECK_COOLDOWN_MS;
+  if (monitor.last_checked_at) {
+    const elapsed = nowDate.getTime() - Date.parse(monitor.last_checked_at);
+    if (Number.isFinite(elapsed) && elapsed < cooldownMs) {
+      return {
+        status: 'cooldown',
+        retryAfterSec: Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000)),
+      };
+    }
+  }
+
+  const leaseDurationMs = deps.leaseDurationMs ?? DEFAULT_LEASE_DURATION_MS;
+  const nowIso = nowDate.toISOString();
+  const leaseUntilIso = new Date(nowDate.getTime() + leaseDurationMs).toISOString();
+
+  const claimed = await store.claimMonitor(monitor.id, nowIso, leaseUntilIso);
+  if (!claimed) return { status: 'in_progress' };
+
+  const requestFn = deps.requestFn ?? ((url, opts) => safeRequest(url, opts));
+  const deliverAlertFn =
+    deps.deliverAlertFn ?? ((channel, input) => deliverAlert(channel, input, requestFn));
+  const retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+
+  try {
+    const result = await executeAndPersistMonitorCheck(monitor, {
+      store,
+      requestFn,
+      deliverAlertFn,
+      getChannels: (uid) => store.listEnabledAlertChannels(uid),
+      now,
+      sleep: deps.sleep,
+      retryDelayMs,
+    });
+    if (result.skipped || !result.outcome || !result.checkedAt || !result.nextStatus) {
+      return { status: 'paused' };
+    }
+    return {
+      status: 'checked',
+      isUp: result.outcome.isUp,
+      nextStatus: result.nextStatus,
+      statusCode: result.outcome.statusCode,
+      latencyMs: result.outcome.latencyMs,
+      error: result.outcome.error,
+      attempts: result.outcome.attempts,
+      checkedAt: result.checkedAt,
+    };
+  } catch (error) {
+    await store.releaseLease(monitor.id);
+    throw error;
+  }
 }

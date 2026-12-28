@@ -13,7 +13,7 @@ const SPECS = [
   {
     index: '01',
     title: '5-min checks',
-    body: 'GitHub Actions pings a secret-protected runner roughly every 5 minutes, with a 10s timeout and 1 retry before opening an incident. Actual check timestamps are always shown.',
+    body: 'Checks run every ~5 minutes · automatic retry before opening an incident. Actual check timestamps are always shown.',
   },
   {
     index: '02',

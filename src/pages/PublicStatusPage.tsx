@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
+import { OfflineBanner } from '../components/OfflineBanner';
 import { PublicStatusSkeleton } from '../components/Skeleton';
 import { StatusPill, type MonitorStatus } from '../components/StatusPill';
 import { UptimeBar30d } from '../components/UptimeBar30d';
@@ -190,6 +191,7 @@ export function PublicStatusPage() {
 
   return (
     <div className="flex min-h-screen w-full flex-col overflow-x-clip bg-canvas text-ink">
+      <OfflineBanner />
       <header className="mx-auto flex w-full max-w-3xl flex-wrap items-start justify-between gap-4 px-4 pb-4 pt-8 sm:px-6 sm:pt-10">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <BrandMark className="mt-0.5 h-8 w-8 shrink-0" />
@@ -315,7 +317,7 @@ export function PublicStatusPage() {
 
       <footer className="border-t border-line">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-4 font-mono text-[11px] text-ink-subtle sm:px-6">
-          <span>Checks run ~every 5 min via GitHub Actions</span>
+          <span>Checks run every ~5 minutes · automatic retry</span>
           <a
             href="https://github.com/ParsaHosseinpour/PingJar"
             target="_blank"

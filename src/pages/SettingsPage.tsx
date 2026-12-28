@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, Pencil, Plus, Send } from 'lucide-react';
+import { Download, ExternalLink, Pencil, Plus, Send, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
@@ -7,6 +7,7 @@ import { MorphButton, type MorphPhase } from '../components/MorphButton';
 import { SettingsSkeleton } from '../components/Skeleton';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { useAuth } from '../hooks/useAuth';
+import { useInstallPrompt } from '../hooks/useInstallPrompt';
 import { supabase } from '../lib/supabase';
 import type { AlertChannelRecord, AlertChannelType, StatusPageRecord } from '../lib/types';
 import { maskWebhookUrl } from '../lib/uptime';
@@ -20,6 +21,7 @@ const CHANNEL_TYPE_LABELS: Record<AlertChannelType, string> = {
 
 export function SettingsPage() {
   const { user, session, signOut } = useAuth();
+  const { canInstall, promptInstall, dismiss: dismissInstall } = useInstallPrompt();
   const navigate = useNavigate();
 
   // Status page state
@@ -626,6 +628,37 @@ export function SettingsPage() {
               </div>
             </form>
           </section>
+
+          {/* Install app (shown only when browser supports install and not dismissed) */}
+          {canInstall && (
+            <section className="jar-card flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-sm font-semibold text-ink">Install app</h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Add PingJar to your home screen or dock for quick access. Live status always
+                  loads from the network.
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void promptInstall()}
+                  className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Install
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissInstall}
+                  aria-label="Dismiss install prompt"
+                  className="rounded-[4px] p-1.5 text-ink-muted transition-colors hover:bg-sunken hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* Danger zone */}
           <section className="rounded-[6px] border border-down/35 bg-down-tint/50 p-5 sm:p-6">

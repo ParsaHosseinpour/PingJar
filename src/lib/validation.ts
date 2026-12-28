@@ -62,6 +62,23 @@ export function validateClientUrl(rawUrl: string): { ok: true; normalized: strin
   return { ok: true, normalized: parsed.href };
 }
 
+const HAS_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//;
+const NON_HTTP_SCHEME_REGEX = /^(javascript|data|vbscript|mailto|tel|blob|file):/i;
+
+/**
+ * Trims whitespace and auto-prepends `https://` when a user types a bare domain
+ * such as `mysite.com` or `mysite.com/health`. Existing schemes (including disallowed
+ * ones like `ftp://` or `javascript:`) pass through unchanged so validation rejects them.
+ */
+export function normalizeMonitorUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (HAS_SCHEME_REGEX.test(trimmed) || NON_HTTP_SCHEME_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
 export const publicUrlSchema = z
   .string()
   .trim()
@@ -80,7 +97,7 @@ export const monitorFormSchema = z.object({
     .trim()
     .min(1, 'Monitor name is required.')
     .max(80, 'Name must be 80 characters or fewer.'),
-  url: publicUrlSchema,
+  url: z.string().transform(normalizeMonitorUrl).pipe(publicUrlSchema),
   expected_status: z.coerce
     .number()
     .int('Enter a whole HTTP status code.')

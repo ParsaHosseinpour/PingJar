@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
-import { ArrowLeft, Globe, Pause, Pencil, Play } from 'lucide-react';
+import { ArrowLeft, Globe, Pause, Pencil, Play, RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { LatencyChart } from '../components/LatencyChart';
 import { MonitorFormModal } from '../components/MonitorFormModal';
+import { MorphButton, type MorphPhase } from '../components/MorphButton';
 import { MonitorDetailSkeleton } from '../components/Skeleton';
 import { StatusPill } from '../components/StatusPill';
 import { UptimeBar30d } from '../components/UptimeBar30d';
+import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import type {
   IncidentRecord,
@@ -31,6 +33,7 @@ function formatTimestamp(iso: string): string {
 
 export function MonitorDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const { session } = useAuth();
   const navigate = useNavigate();
 
   const [monitor, setMonitor] = useState<MonitorRecord | null>(null);
@@ -41,6 +44,8 @@ export function MonitorDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [triggerOrigin, setTriggerOrigin] = useState('center center');
+  const [checkPhase, setCheckPhase] = useState<MorphPhase>('idle');
+  const [checkNote, setCheckNote] = useState<string | null>(null);
 
   const fetchDetail = useCallback(async () => {
     if (!supabase || !id) return null;
@@ -167,6 +172,40 @@ export function MonitorDetailPage() {
     navigate('/dashboard', { replace: true });
   };
 
+  const handleCheckNow = async () => {
+    if (!monitor || !session?.access_token) return;
+    setCheckPhase('loading');
+    setCheckNote(null);
+    try {
+      const response = await fetch('/api/monitors/check-now', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ monitorId: monitor.id }),
+      });
+      const data = (await response.json()) as {
+        ok?: boolean;
+        isUp?: boolean;
+        latencyMs?: number | null;
+        error?: string | null;
+      };
+      if (response.ok && data.ok) {
+        const ms = typeof data.latencyMs === 'number' ? ` · ${Math.round(data.latencyMs)} ms` : '';
+        setCheckPhase('success');
+        setCheckNote(data.isUp ? `Up${ms}` : data.error ?? 'Check reported down.');
+        await loadDetail();
+      } else {
+        setCheckPhase('error');
+        setCheckNote(data.error ?? 'Could not run check right now.');
+      }
+    } catch {
+      setCheckPhase('error');
+      setCheckNote('Offline or unable to reach server.');
+    }
+  };
+
   return (
     <AppShell>
       <Link
@@ -203,6 +242,20 @@ export function MonitorDetailPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {!monitor.is_paused && (
+                <MorphButton
+                  type="button"
+                  variant="surface"
+                  size="sm"
+                  phase={checkPhase}
+                  idleLabel="Check now"
+                  loadingLabel="Checking…"
+                  successLabel="Checked"
+                  errorLabel="Check now"
+                  icon={<RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => void handleCheckNow()}
+                />
+              )}
               <button
                 type="button"
                 onClick={() => void handleTogglePause()}
@@ -234,6 +287,15 @@ export function MonitorDetailPage() {
               />
             </div>
           </div>
+
+          {checkNote && (
+            <div
+              role={checkPhase === 'error' ? 'alert' : 'status'}
+              className="rounded-[5px] border border-line bg-sunken px-4 py-2 font-mono text-xs text-ink-muted"
+            >
+              {checkNote}
+            </div>
+          )}
 
           {error && (
             <div
@@ -326,7 +388,7 @@ export function MonitorDetailPage() {
             <h2 className="text-sm font-semibold text-ink">Recent checks (latest 50)</h2>
             {checks.length === 0 ? (
               <p className="mt-2 text-sm text-ink-muted">
-                No checks yet. GitHub Actions invokes the runner roughly every 5 minutes.
+                No checks yet. Checks run every ~5 minutes · automatic retry.
               </p>
             ) : (
               <div className="mt-3 overflow-x-auto">

@@ -7,12 +7,14 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { MiniBar24h } from '../components/MiniBar24h';
 import { MonitorFormModal } from '../components/MonitorFormModal';
+import { MorphButton, type MorphPhase } from '../components/MorphButton';
 import { DashboardSkeleton } from '../components/Skeleton';
 import { StatusPill } from '../components/StatusPill';
 import { useAuth } from '../hooks/useAuth';
@@ -35,7 +37,7 @@ function computeOrigin(event: MouseEvent<HTMLButtonElement>): string {
 }
 
 export function DashboardPage() {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
   const [recentChecks, setRecentChecks] = useState<
     Array<Pick<MonitorCheckRecord, 'monitor_id' | 'checked_at' | 'is_up'>>
@@ -47,6 +49,9 @@ export function DashboardPage() {
   const [triggerOrigin, setTriggerOrigin] = useState('center center');
   const [editingMonitor, setEditingMonitor] = useState<MonitorRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [checkFeedback, setCheckFeedback] = useState<
+    Record<string, { phase: MorphPhase; message: string | null }>
+  >({});
 
   const fetchData = useCallback(async () => {
     if (!supabase || !user) return null;
@@ -198,23 +203,83 @@ export function DashboardPage() {
     await loadData();
   };
 
+  const handleCheckNow = async (monitor: MonitorRecord) => {
+    if (!session?.access_token) {
+      setCheckFeedback((prev) => ({
+        ...prev,
+        [monitor.id]: { phase: 'error', message: 'Sign in again to run a check.' },
+      }));
+      return;
+    }
+
+    setCheckFeedback((prev) => ({
+      ...prev,
+      [monitor.id]: { phase: 'loading', message: null },
+    }));
+
+    try {
+      const response = await fetch('/api/monitors/check-now', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ monitorId: monitor.id }),
+      });
+      const data = (await response.json()) as {
+        ok?: boolean;
+        isUp?: boolean;
+        latencyMs?: number | null;
+        error?: string | null;
+      };
+
+      if (response.ok && data.ok) {
+        const latencyNote =
+          typeof data.latencyMs === 'number' ? ` · ${Math.round(data.latencyMs)} ms` : '';
+        setCheckFeedback((prev) => ({
+          ...prev,
+          [monitor.id]: {
+            phase: 'success',
+            message: data.isUp ? `Up${latencyNote}` : data.error ?? 'Check reported down.',
+          },
+        }));
+        await loadData();
+      } else {
+        setCheckFeedback((prev) => ({
+          ...prev,
+          [monitor.id]: {
+            phase: 'error',
+            message: data.error ?? 'Could not run check right now.',
+          },
+        }));
+      }
+    } catch {
+      setCheckFeedback((prev) => ({
+        ...prev,
+        [monitor.id]: { phase: 'error', message: 'Offline or unable to reach server.' },
+      }));
+    }
+  };
+
   return (
     <AppShell>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Monitors</h1>
           <p className="mt-0.5 text-sm text-ink-muted">
-            Checks run ~every 5 min with a 10s default timeout and 1 retry.
+            Checks run every ~5 minutes · automatic retry.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={(e) => openModal(null, e)}
-          className="jar-btn jar-btn-primary whitespace-nowrap px-3.5 py-2 text-sm"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add monitor
-        </button>
+        {(loading || monitors.length > 0) && (
+          <button
+            type="button"
+            onClick={(e) => openModal(null, e)}
+            className="jar-btn jar-btn-primary whitespace-nowrap px-3.5 py-2 text-sm"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add monitor
+          </button>
+        )}
       </div>
 
       {/* Summary strip */}
@@ -382,6 +447,19 @@ export function DashboardPage() {
                     </p>
                   )}
 
+                  {checkFeedback[monitor.id]?.message && (
+                    <p
+                      role={checkFeedback[monitor.id]?.phase === 'error' ? 'alert' : 'status'}
+                      className={`mt-3 break-words rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] ${
+                        checkFeedback[monitor.id]?.phase === 'error'
+                          ? 'border-line bg-sunken text-ink-muted'
+                          : 'border-line bg-canvas text-ink'
+                      }`}
+                    >
+                      {checkFeedback[monitor.id]?.message}
+                    </p>
+                  )}
+
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
                     <Link
                       to={`/monitors/${monitor.id}`}
@@ -392,6 +470,21 @@ export function DashboardPage() {
                     </Link>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {!monitor.is_paused && (
+                        <MorphButton
+                          type="button"
+                          variant="surface"
+                          size="sm"
+                          disabled={busy}
+                          phase={checkFeedback[monitor.id]?.phase ?? 'idle'}
+                          idleLabel="Check now"
+                          loadingLabel="Checking…"
+                          successLabel="Checked"
+                          errorLabel="Check now"
+                          icon={<RefreshCw className="h-3 w-3" aria-hidden="true" />}
+                          onClick={() => void handleCheckNow(monitor)}
+                        />
+                      )}
                       <button
                         type="button"
                         disabled={busy}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   alertChannelFormSchema,
   monitorFormSchema,
+  normalizeMonitorUrl,
   slugSchema,
   statusPageFormSchema,
   validateClientUrl,
@@ -27,11 +28,23 @@ describe('validateClientUrl', () => {
   });
 });
 
+describe('normalizeMonitorUrl', () => {
+  it('prepends https:// for bare domains and trims whitespace while keeping explicit schemes', () => {
+    expect(normalizeMonitorUrl('  mysite.com  ')).toBe('https://mysite.com');
+    expect(normalizeMonitorUrl('mysite.com/health')).toBe('https://mysite.com/health');
+    expect(normalizeMonitorUrl('http://mysite.com')).toBe('http://mysite.com');
+    expect(normalizeMonitorUrl('https://mysite.com')).toBe('https://mysite.com');
+    expect(normalizeMonitorUrl('ftp://example.com')).toBe('ftp://example.com');
+    expect(normalizeMonitorUrl('javascript:alert(1)')).toBe('javascript:alert(1)');
+    expect(normalizeMonitorUrl('   ')).toBe('');
+  });
+});
+
 describe('schemas', () => {
-  it('coerces and validates monitor form values', () => {
+  it('coerces and validates monitor form values including bare domains', () => {
     const parsed = monitorFormSchema.parse({
       name: '  API  ',
-      url: 'https://example.com/health',
+      url: '  example.com/health ',
       expected_status: '204',
       timeout_ms: '8000',
       is_public: true,
@@ -39,6 +52,7 @@ describe('schemas', () => {
       is_paused: false,
     });
     expect(parsed.name).toBe('API');
+    expect(parsed.url).toBe('https://example.com/health');
     expect(parsed.expected_status).toBe(204);
     expect(parsed.timeout_ms).toBe(8000);
   });
