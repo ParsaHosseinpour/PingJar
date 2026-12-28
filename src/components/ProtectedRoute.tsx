@@ -19,14 +19,25 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
             <span className="font-mono text-xs font-semibold text-degraded">Setup required</span>
           </div>
           <h1 className="mt-4 text-xl font-bold tracking-tight">
-            Connect PingJar&apos;s Supabase project
+            {import.meta.env.DEV
+              ? "Connect PingJar's Supabase project"
+              : "Auth isn't connected yet"}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-            Set <code className="font-mono text-xs text-ink">VITE_SUPABASE_URL</code> and{' '}
-            <code className="font-mono text-xs text-ink">VITE_SUPABASE_PUBLISHABLE_KEY</code> in{' '}
-            <code className="font-mono text-xs text-ink">.env.local</code> pointing to a dedicated
-            PingJar project, then apply{' '}
-            <code className="font-mono text-xs text-ink">supabase/migrations/0001_initial_schema.sql</code>.
+            {import.meta.env.DEV ? (
+              <>
+                Set <code className="font-mono text-xs text-ink">VITE_SUPABASE_URL</code> and{' '}
+                <code className="font-mono text-xs text-ink">VITE_SUPABASE_PUBLISHABLE_KEY</code>{' '}
+                in <code className="font-mono text-xs text-ink">.env.local</code> pointing to a
+                dedicated PingJar project, then apply{' '}
+                <code className="font-mono text-xs text-ink">
+                  supabase/migrations/0001_initial_schema.sql
+                </code>
+                .
+              </>
+            ) : (
+              'Sign-in and your dashboard will be available once this deployment is connected.'
+            )}
           </p>
         </section>
       </main>

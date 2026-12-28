@@ -164,10 +164,20 @@ export function LoginPage() {
               role="alert"
               className="mt-5 rounded-lg border-[1.5px] border-degraded bg-degraded-tint px-3.5 py-2.5 text-xs leading-relaxed text-ink"
             >
-              <strong>Supabase not linked yet.</strong> Add{' '}
-              <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
-              <code className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</code> to{' '}
-              <code className="font-mono">.env.local</code> for PingJar&apos;s dedicated project.
+              {import.meta.env.DEV ? (
+                <>
+                  <strong>Supabase not linked yet.</strong> Add{' '}
+                  <code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
+                  <code className="font-mono">VITE_SUPABASE_PUBLISHABLE_KEY</code> to{' '}
+                  <code className="font-mono">.env.local</code> for PingJar&apos;s dedicated
+                  project.
+                </>
+              ) : (
+                <>
+                  <strong>Auth isn&apos;t connected yet.</strong> Sign-in will be available once
+                  this deployment is connected.
+                </>
+              )}
             </div>
           )}
 
