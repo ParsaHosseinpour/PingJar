@@ -1,5 +1,5 @@
 -- PingJar Initial Schema (0001_initial_schema.sql)
--- Dedicated Supabase project ONLY — do not apply to Forage (vgwtbfnccxiaplhhhzqd).
+-- Run on a dedicated Supabase project for PingJar.
 --
 -- Security model:
 --   - All exposed tables in `public` have RLS enabled and zero grants for `anon`.

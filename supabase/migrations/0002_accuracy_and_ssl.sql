@@ -1,5 +1,5 @@
 -- PingJar Monitoring Accuracy & SSL Tracking (0002_accuracy_and_ssl.sql)
--- Dedicated Supabase project ONLY — do not apply to Forage (vgwtbfnccxiaplhhhzqd).
+-- Run on a dedicated Supabase project for PingJar.
 --
 -- Changes:
 --   - Adds optional `expected_keyword` (max 100 chars) writable by authenticated owners.
