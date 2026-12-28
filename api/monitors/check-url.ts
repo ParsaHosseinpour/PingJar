@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from '../_lib/auth';
-import { SsrfError, validateAndResolveUrl, type SsrfDeps } from '../_lib/ssrf';
+import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from '../_lib/auth.js';
+import { SsrfError, validateAndResolveUrl, type SsrfDeps } from '../_lib/ssrf.js';
 
 const checkUrlSchema = z.object({
   url: z.string().trim().min(1, 'URL is required.').max(2048, 'URL is too long.'),

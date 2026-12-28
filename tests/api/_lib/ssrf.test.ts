@@ -9,7 +9,7 @@ import {
   validateAndResolveUrl,
   type DnsAddress,
   type SocketRequestOptions,
-} from '../../../api/_lib/ssrf';
+} from '../../../api/_lib/ssrf.js';
 
 describe('isBlockedIp', () => {
   const blockedCases = [

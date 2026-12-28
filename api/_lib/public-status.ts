@@ -1,4 +1,4 @@
-import { createAdminClient } from './supabase';
+import { createAdminClient } from './supabase.js';
 
 export type PublicMonitorStatus = 'unknown' | 'up' | 'down' | 'paused';
 export type OverallStatus = 'operational' | 'partial_outage' | 'major_outage' | 'pending' | 'empty';

@@ -1,4 +1,4 @@
-import { runDueChecks, verifyRunnerSecret } from './_lib/check-runner';
+import { runDueChecks, verifyRunnerSecret } from './_lib/check-runner.js';
 
 export async function POST(request: Request): Promise<Response> {
   const expectedSecret = process.env.CHECK_RUNNER_SECRET;

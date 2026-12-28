@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from './_lib/auth';
-import { createAdminClient } from './_lib/supabase';
+import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from './_lib/auth.js';
+import { createAdminClient } from './_lib/supabase.js';
 
 const deleteAccountSchema = z.object({
   confirm: z.literal('DELETE'),

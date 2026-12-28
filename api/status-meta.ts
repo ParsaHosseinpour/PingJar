@@ -5,7 +5,7 @@ import {
   loadPublicStatus,
   overallStatusLabel,
   type PublicStatusStore,
-} from './_lib/public-status';
+} from './_lib/public-status.js';
 
 export interface StatusMetaDeps {
   store?: PublicStatusStore;

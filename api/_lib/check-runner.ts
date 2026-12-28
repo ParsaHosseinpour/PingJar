@@ -4,8 +4,8 @@ import {
   type AlertChannelRecord,
   type AlertDeliveryResult,
   type AlertPayloadInput,
-} from './alerts';
-import { safeRequest, SsrfError, type SafeRequestOptions, type SafeResponse } from './ssrf';
+} from './alerts.js';
+import { safeRequest, SsrfError, type SafeRequestOptions, type SafeResponse } from './ssrf.js';
 import {
   computeStateTransition,
   evaluateCheckAttempt,
@@ -13,8 +13,8 @@ import {
   type CheckAttemptResult,
   type ConfirmedCheckOutcome,
   type MonitorStatus,
-} from './state';
-import { createAdminClient } from './supabase';
+} from './state.js';
+import { createAdminClient } from './supabase.js';
 
 const DEFAULT_CONCURRENCY = 8;
 const DEFAULT_DUE_INTERVAL_MS = 4 * 60 * 1000;

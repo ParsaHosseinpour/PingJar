@@ -1,5 +1,5 @@
-import { safeRequest, SsrfError, type SafeRequestOptions, type SafeResponse } from './ssrf';
-import { truncateText } from './state';
+import { safeRequest, SsrfError, type SafeRequestOptions, type SafeResponse } from './ssrf.js';
+import { truncateText } from './state.js';
 
 export type AlertChannelType = 'discord' | 'slack' | 'webhook';
 export type WebhookEventType = 'monitor.down' | 'monitor.up' | 'monitor.test';

@@ -1,4 +1,4 @@
-import { createAdminClient } from './supabase';
+import { createAdminClient } from './supabase.js';
 
 export interface AuthenticatedUser {
   id: string;

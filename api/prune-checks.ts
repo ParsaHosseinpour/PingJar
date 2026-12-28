@@ -1,5 +1,5 @@
 import { handleSchedule } from '@vercel/schedules';
-import { createAdminClient } from './_lib/supabase';
+import { createAdminClient } from './_lib/supabase.js';
 
 const RAW_RETENTION_DAYS = 14;
 const ROLLUP_RETENTION_DAYS = 365;

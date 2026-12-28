@@ -4,9 +4,9 @@ import {
   type AlertChannelRecord,
   type AlertDeliveryResult,
   type AlertPayloadInput,
-} from '../_lib/alerts';
-import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from '../_lib/auth';
-import { createAdminClient } from '../_lib/supabase';
+} from '../_lib/alerts.js';
+import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from '../_lib/auth.js';
+import { createAdminClient } from '../_lib/supabase.js';
 
 const testWebhookSchema = z.union([
   z.object({

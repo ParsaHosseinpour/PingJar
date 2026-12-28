@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { extractBearerToken, requireAuthenticatedUser } from '../../../api/_lib/auth';
+import { extractBearerToken, requireAuthenticatedUser } from '../../../api/_lib/auth.js';
 
 describe('extractBearerToken', () => {
   it('extracts valid Bearer tokens and rejects malformed headers', () => {

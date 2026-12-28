@@ -1,4 +1,4 @@
-import { loadPublicStatus, type PublicStatusStore } from './_lib/public-status';
+import { loadPublicStatus, type PublicStatusStore } from './_lib/public-status.js';
 
 export interface StatusHandlerDeps {
   store?: PublicStatusStore;
