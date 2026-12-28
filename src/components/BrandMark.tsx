@@ -2,7 +2,7 @@ interface BrandMarkProps {
   className?: string;
 }
 
-export function BrandMark({ className = 'h-8 w-8' }: BrandMarkProps) {
+export function BrandMark({ className = 'h-7 w-7' }: BrandMarkProps) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -16,38 +16,39 @@ export function BrandMark({ className = 'h-8 w-8' }: BrandMarkProps) {
         y="2"
         width="28"
         height="28"
-        rx="7"
-        fill="#FFFDF9"
-        stroke="#1C1B18"
-        strokeWidth="2.25"
-      />
-      <rect
-        x="10"
-        y="6.5"
-        width="12"
-        height="3.2"
-        rx="1.2"
-        fill="#ECE7DC"
-        stroke="#1C1B18"
+        rx="5"
+        fill="#FFFFFF"
+        stroke="#141413"
         strokeWidth="1.75"
       />
       <rect
-        x="8.5"
-        y="10.2"
-        width="15"
-        height="15"
-        rx="3.5"
-        fill="#DCFCE7"
-        stroke="#1C1B18"
-        strokeWidth="1.85"
+        x="7"
+        y="7"
+        width="18"
+        height="3.5"
+        rx="1"
+        fill="#ECECE8"
+        stroke="#141413"
+        strokeWidth="1.4"
+      />
+      <rect
+        x="7"
+        y="13"
+        width="18"
+        height="12"
+        rx="1.5"
+        fill="#F7F7F5"
+        stroke="#141413"
+        strokeWidth="1.4"
       />
       <path
-        d="M11 18h2.6l1.7-3.8 2.2 6.8 1.6-3h2.1"
-        stroke="#15803D"
-        strokeWidth="1.9"
+        d="M9.5 19h3l1.6-3.4 2.1 6.2 1.6-2.8H22.5"
+        stroke="#141413"
+        strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+      <circle cx="22.5" cy="8.75" r="1.1" fill="#16A34A" />
     </svg>
   );
 }

@@ -13,9 +13,9 @@ interface MiniBar24hProps {
 
 export function MiniBar24h({ buckets }: MiniBar24hProps) {
   return (
-    <div>
+    <div className="w-full min-w-0">
       <div
-        className="grid grid-cols-24 gap-[2px]"
+        className="flex w-full min-w-0 items-stretch gap-[2px]"
         role="img"
         aria-label="Last 24 hours hourly status"
       >
@@ -28,12 +28,12 @@ export function MiniBar24h({ buckets }: MiniBar24hProps) {
             <span
               key={bucket.startIso}
               title={title}
-              className={`h-4 rounded-[2px] border border-ink/15 ${BUCKET_COLOR[bucket.state]}`}
+              className={`h-3.5 min-w-0 flex-1 rounded-[1px] ${BUCKET_COLOR[bucket.state]}`}
             />
           );
         })}
       </div>
-      <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-ink-muted">
+      <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-ink-subtle">
         <span>24h ago</span>
         <span>Now</span>
       </div>

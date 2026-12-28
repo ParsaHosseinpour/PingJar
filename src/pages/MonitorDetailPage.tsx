@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Globe, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { ArrowLeft, Globe, Pause, Pencil, Play } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { LatencyChart } from '../components/LatencyChart';
 import { MonitorFormModal } from '../components/MonitorFormModal';
+import { MonitorDetailSkeleton } from '../components/Skeleton';
 import { StatusPill } from '../components/StatusPill';
 import { UptimeBar30d } from '../components/UptimeBar30d';
 import { supabase } from '../lib/supabase';
@@ -38,6 +40,7 @@ export function MonitorDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [triggerOrigin, setTriggerOrigin] = useState('center center');
 
   const fetchDetail = useCallback(async () => {
     if (!supabase || !id) return null;
@@ -115,6 +118,14 @@ export function MonitorDetailPage() {
   const uptime30d = useMemo(() => computeOverallUptime(bars30d), [bars30d]);
   const avgLatency = useMemo(() => computeAverageLatency(checks), [checks]);
 
+  const handleOpenEdit = (event: MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.round(((rect.left + rect.width / 2) / Math.max(window.innerWidth, 1)) * 100);
+    const y = Math.round(((rect.top + rect.height / 2) / Math.max(window.innerHeight, 1)) * 100);
+    setTriggerOrigin(`${x}% ${y}%`);
+    setModalOpen(true);
+  };
+
   const handleSave = async (values: MonitorFormValues, editingId: string | null) => {
     if (!supabase || !editingId) return;
     const { error: updateError } = await supabase
@@ -148,7 +159,6 @@ export function MonitorDetailPage() {
 
   const handleDelete = async () => {
     if (!supabase || !monitor) return;
-    if (!window.confirm(`Delete "${monitor.name}" and all recorded checks/incidents?`)) return;
     const { error: deleteError } = await supabase.from('monitors').delete().eq('id', monitor.id);
     if (deleteError) {
       setError(deleteError.message);
@@ -161,28 +171,30 @@ export function MonitorDetailPage() {
     <AppShell>
       <Link
         to="/dashboard"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted hover:text-ink"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink"
       >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         Back to monitors
       </Link>
 
       {loading ? (
-        <p className="py-12 text-center font-mono text-sm text-ink-muted">Loading monitor...</p>
+        <MonitorDetailSkeleton />
       ) : error && !monitor ? (
-        <div role="alert" className="jar-card mt-5 p-6 text-sm text-down">
+        <div role="alert" className="jar-card mt-5 p-5 text-sm text-down-ink">
           {error}
         </div>
       ) : monitor ? (
-        <div className="mt-4 space-y-6">
+        <div className="pj-fade-in mt-4 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl font-bold tracking-tight">{monitor.name}</h1>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="break-words text-2xl font-semibold tracking-tight text-ink">
+                  {monitor.name}
+                </h1>
                 <StatusPill status={monitor.current_status} />
                 {monitor.is_public && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                    <Globe className="h-3 w-3" aria-hidden="true" />
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-line bg-sunken px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+                    <Globe className="h-2.5 w-2.5" aria-hidden="true" />
                     Public
                   </span>
                 )}
@@ -194,7 +206,7 @@ export function MonitorDetailPage() {
               <button
                 type="button"
                 onClick={() => void handleTogglePause()}
-                className="jar-button bg-surface px-3 py-1.5 text-xs text-ink"
+                className="jar-btn jar-btn-surface pj-squash px-3 py-1.5 text-xs"
               >
                 {monitor.is_paused ? (
                   <>
@@ -210,25 +222,24 @@ export function MonitorDetailPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setModalOpen(true)}
-                className="jar-button bg-surface px-3 py-1.5 text-xs text-ink"
+                onClick={handleOpenEdit}
+                className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 Edit
               </button>
-              <button
-                type="button"
-                onClick={() => void handleDelete()}
-                className="jar-button bg-down-tint px-3 py-1.5 text-xs text-down"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Delete
-              </button>
+              <HoldConfirmButton
+                ariaLabel={`Delete ${monitor.name}`}
+                onConfirm={() => void handleDelete()}
+              />
             </div>
           </div>
 
           {error && (
-            <div role="alert" className="rounded-lg border-[1.5px] border-down bg-down-tint px-4 py-2 text-sm text-down">
+            <div
+              role="alert"
+              className="rounded-[5px] border border-down/40 bg-down-tint px-4 py-2 text-xs text-down-ink"
+            >
               {error}
             </div>
           )}
@@ -239,14 +250,17 @@ export function MonitorDetailPage() {
               { label: '30d uptime', value: uptime30d !== null ? `${uptime30d.toFixed(2)}%` : '—' },
               { label: 'Latest latency', value: formatLatency(monitor.last_latency_ms) },
               { label: 'Avg (14d raw)', value: formatLatency(avgLatency) },
-              { label: 'Expect / timeout', value: `${monitor.expected_status} · ${monitor.timeout_ms}ms` },
+              {
+                label: 'Expect / timeout',
+                value: `${monitor.expected_status} · ${monitor.timeout_ms}ms`,
+              },
               { label: 'Last checked', value: formatRelativeTime(monitor.last_checked_at) },
             ].map((item) => (
-              <div key={item.label} className="jar-card px-3.5 py-3">
-                <p className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+              <div key={item.label} className="jar-card min-w-0 px-3.5 py-3">
+                <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
                   {item.label}
                 </p>
-                <p className="mt-1 font-mono text-sm font-semibold text-ink tabular-nums">
+                <p className="mt-1 truncate font-mono text-sm font-semibold text-ink tabular-nums">
                   {item.value}
                 </p>
               </div>
@@ -254,32 +268,32 @@ export function MonitorDetailPage() {
           </section>
 
           {/* 30-day rollup bar */}
-          <section className="jar-card p-5">
-            <h2 className="mb-3 text-base font-bold">Uptime history (30 days)</h2>
+          <section className="jar-card min-w-0 p-4 sm:p-5">
+            <h2 className="mb-3 text-sm font-semibold text-ink">Uptime history (30 days)</h2>
             <UptimeBar30d bars={bars30d} overallUptimePct={uptime30d} />
           </section>
 
           {/* 14-day raw latency chart */}
-          <section className="jar-card p-5">
-            <h2 className="mb-3 text-base font-bold">Latency (last 14 days raw)</h2>
+          <section className="jar-card min-w-0 p-4 sm:p-5">
+            <h2 className="mb-3 text-sm font-semibold text-ink">Latency (last 14 days raw)</h2>
             <LatencyChart checks={checks} />
           </section>
 
           {/* Incident log */}
-          <section className="jar-card p-5">
-            <h2 className="text-base font-bold">Incident log</h2>
+          <section className="jar-card min-w-0 p-4 sm:p-5">
+            <h2 className="text-sm font-semibold text-ink">Incident log</h2>
             {incidents.length === 0 ? (
               <p className="mt-2 text-sm text-ink-muted">No incidents recorded for this monitor.</p>
             ) : (
               <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+                <table className="w-full min-w-[520px] border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-line font-mono uppercase text-ink-muted">
-                      <th className="py-2 pr-3">State</th>
-                      <th className="py-2 pr-3">Summary</th>
-                      <th className="py-2 pr-3">Opened</th>
-                      <th className="py-2 pr-3">Duration</th>
-                      <th className="py-2">Alert</th>
+                    <tr className="border-b border-line font-mono text-[10px] uppercase tracking-wider text-ink-subtle">
+                      <th className="py-2 pr-3 font-medium">State</th>
+                      <th className="py-2 pr-3 font-medium">Summary</th>
+                      <th className="py-2 pr-3 font-medium">Opened</th>
+                      <th className="py-2 pr-3 font-medium">Duration</th>
+                      <th className="py-2 font-medium">Alert</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -308,23 +322,23 @@ export function MonitorDetailPage() {
           </section>
 
           {/* Recent checks table */}
-          <section className="jar-card p-5">
-            <h2 className="text-base font-bold">Recent checks (latest 50)</h2>
+          <section className="jar-card min-w-0 p-4 sm:p-5">
+            <h2 className="text-sm font-semibold text-ink">Recent checks (latest 50)</h2>
             {checks.length === 0 ? (
               <p className="mt-2 text-sm text-ink-muted">
                 No checks yet. GitHub Actions invokes the runner roughly every 5 minutes.
               </p>
             ) : (
               <div className="mt-3 overflow-x-auto">
-                <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-line font-mono uppercase text-ink-muted">
-                      <th className="py-2 pr-3">Time</th>
-                      <th className="py-2 pr-3">Result</th>
-                      <th className="py-2 pr-3">HTTP</th>
-                      <th className="py-2 pr-3">Latency</th>
-                      <th className="py-2 pr-3">Attempts</th>
-                      <th className="py-2">Error</th>
+                    <tr className="border-b border-line font-mono text-[10px] uppercase tracking-wider text-ink-subtle">
+                      <th className="py-2 pr-3 font-medium">Time</th>
+                      <th className="py-2 pr-3 font-medium">Result</th>
+                      <th className="py-2 pr-3 font-medium">HTTP</th>
+                      <th className="py-2 pr-3 font-medium">Latency</th>
+                      <th className="py-2 pr-3 font-medium">Attempts</th>
+                      <th className="py-2 font-medium">Error</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line font-mono tabular-nums">
@@ -333,13 +347,17 @@ export function MonitorDetailPage() {
                         <td className="py-2 pr-3 text-ink-muted">
                           {formatTimestamp(check.checked_at)}
                         </td>
-                        <td className={`py-2 pr-3 font-semibold ${check.is_up ? 'text-up' : 'text-down'}`}>
+                        <td
+                          className={`py-2 pr-3 font-medium ${
+                            check.is_up ? 'text-up-ink' : 'text-down-ink'
+                          }`}
+                        >
                           {check.is_up ? 'UP' : 'DOWN'}
                         </td>
                         <td className="py-2 pr-3 text-ink">{check.status_code ?? '—'}</td>
                         <td className="py-2 pr-3 text-ink">{formatLatency(check.latency_ms)}</td>
                         <td className="py-2 pr-3 text-ink-muted">{check.attempts}</td>
-                        <td className="py-2 text-down">{check.error ?? '—'}</td>
+                        <td className="py-2 text-down-ink">{check.error ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -351,6 +369,7 @@ export function MonitorDetailPage() {
           <MonitorFormModal
             open={modalOpen}
             initialMonitor={monitor}
+            triggerOrigin={triggerOrigin}
             onClose={() => setModalOpen(false)}
             onSave={handleSave}
           />

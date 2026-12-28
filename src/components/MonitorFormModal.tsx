@@ -1,28 +1,37 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, ShieldAlert, X } from 'lucide-react';
+import { ShieldAlert, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import type { MonitorRecord } from '../lib/types';
 import { monitorFormSchema, type MonitorFormValues } from '../lib/validation';
+import { MorphButton, type MorphPhase } from './MorphButton';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface MonitorFormModalProps {
   open: boolean;
   initialMonitor: MonitorRecord | null;
+  triggerOrigin?: string;
   onClose: () => void;
   onSave: (values: MonitorFormValues, editingId: string | null) => Promise<void>;
 }
 
 interface UrlCheckState {
-  status: 'idle' | 'checking' | 'ok' | 'error';
+  phase: MorphPhase;
   message: string | null;
 }
 
 interface MonitorFormDialogProps {
   initialMonitor: MonitorRecord | null;
+  triggerOrigin?: string;
   onClose: () => void;
   onSave: (values: MonitorFormValues, editingId: string | null) => Promise<void>;
 }
 
-function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialogProps) {
+function MonitorFormDialog({
+  initialMonitor,
+  triggerOrigin = 'center center',
+  onClose,
+  onSave,
+}: MonitorFormDialogProps) {
   const { session } = useAuth();
   const [name, setName] = useState(initialMonitor?.name ?? '');
   const [url, setUrl] = useState(initialMonitor?.url ?? 'https://');
@@ -36,8 +45,8 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
   );
   const [isPaused, setIsPaused] = useState(initialMonitor?.is_paused ?? false);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [urlCheck, setUrlCheck] = useState<UrlCheckState>({ status: 'idle', message: null });
+  const [savePhase, setSavePhase] = useState<MorphPhase>('idle');
+  const [urlCheck, setUrlCheck] = useState<UrlCheckState>({ phase: 'idle', message: null });
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -49,11 +58,11 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
 
   const handleCheckUrl = async () => {
     if (!session?.access_token) {
-      setUrlCheck({ status: 'error', message: 'Sign in again to validate URLs.' });
+      setUrlCheck({ phase: 'error', message: 'Sign in again to validate URLs.' });
       return;
     }
 
-    setUrlCheck({ status: 'checking', message: 'Running server SSRF & DNS check...' });
+    setUrlCheck({ phase: 'loading', message: 'Running SSRF & DNS check…' });
     try {
       const response = await fetch('/api/monitors/check-url', {
         method: 'POST',
@@ -71,17 +80,17 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
       };
       if (data.ok) {
         setUrlCheck({
-          status: 'ok',
+          phase: 'success',
           message: `Allowed (${data.hostname}:${data.port} passed SSRF & DNS checks).`,
         });
       } else {
         setUrlCheck({
-          status: 'error',
+          phase: 'error',
           message: data.error ?? 'URL failed SSRF validation.',
         });
       }
     } catch {
-      setUrlCheck({ status: 'error', message: 'Could not reach /api/monitors/check-url.' });
+      setUrlCheck({ phase: 'error', message: 'Could not reach /api/monitors/check-url.' });
     }
   };
 
@@ -104,20 +113,20 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
       return;
     }
 
-    setSaving(true);
+    setSavePhase('loading');
     try {
       await onSave(parsed.data, initialMonitor?.id ?? null);
-      onClose();
+      setSavePhase('success');
+      window.setTimeout(() => onClose(), 220);
     } catch (err) {
+      setSavePhase('error');
       setError(err instanceof Error ? err.message : 'Failed to save monitor.');
-    } finally {
-      setSaving(false);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 px-4 py-8"
+      className="pj-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-ink/35 px-4 py-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="monitor-modal-title"
@@ -125,10 +134,13 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="jar-card max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
-        <div className="flex items-start justify-between gap-4 border-b border-line pb-3">
-          <div>
-            <h2 id="monitor-modal-title" className="text-xl font-bold tracking-tight">
+      <div
+        className="pj-modal-in jar-card-active max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
+        style={{ transformOrigin: triggerOrigin }}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-line pb-3.5">
+          <div className="min-w-0">
+            <h2 id="monitor-modal-title" className="text-lg font-semibold tracking-tight">
               {initialMonitor ? 'Edit monitor' : 'Add HTTP(S) monitor'}
             </h2>
             <p className="mt-0.5 text-xs text-ink-muted">
@@ -139,9 +151,9 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-lg p-1.5 text-ink-muted hover:bg-sunken hover:text-ink"
+            className="shrink-0 rounded-[4px] p-1 text-ink-muted transition-colors hover:bg-sunken hover:text-ink"
           >
-            <X className="h-5 w-5" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -149,14 +161,14 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
           {error && (
             <div
               role="alert"
-              className="rounded-lg border-[1.5px] border-down bg-down-tint px-3 py-2 text-sm text-down"
+              className="rounded-[5px] border border-down/40 bg-down-tint px-3 py-2 text-xs text-down-ink"
             >
               {error}
             </div>
           )}
 
           <div>
-            <label htmlFor="mon-name" className="block text-sm font-semibold">
+            <label htmlFor="mon-name" className="block text-xs font-medium text-ink">
               Name
             </label>
             <input
@@ -167,23 +179,25 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Acme API"
-              className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+              className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
             />
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="mon-url" className="block text-sm font-semibold">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="mon-url" className="block text-xs font-medium text-ink">
                 URL
               </label>
-              <button
+              <MorphButton
                 type="button"
+                variant="quiet"
+                phase={urlCheck.phase}
+                idleLabel="Check URL safety"
+                loadingLabel="Checking…"
+                successLabel="URL allowed"
+                errorLabel="Blocked — retry"
                 onClick={() => void handleCheckUrl()}
-                disabled={urlCheck.status === 'checking'}
-                className="font-mono text-xs font-medium text-ink underline underline-offset-2 hover:text-up disabled:opacity-60"
-              >
-                {urlCheck.status === 'checking' ? 'Checking...' : 'Check URL safety'}
-              </button>
+              />
             </div>
             <input
               id="mon-url"
@@ -193,35 +207,28 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
               value={url}
               onChange={(e) => {
                 setUrl(e.target.value);
-                setUrlCheck({ status: 'idle', message: null });
+                setUrlCheck({ phase: 'idle', message: null });
               }}
               placeholder="https://api.example.com/health"
-              className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-ink"
+              className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-xs text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
             />
             {urlCheck.message && (
               <p
                 className={`mt-1.5 flex items-center gap-1.5 text-xs ${
-                  urlCheck.status === 'ok'
-                    ? 'text-up'
-                    : urlCheck.status === 'error'
-                      ? 'text-down'
-                      : 'text-ink-muted'
+                  urlCheck.phase === 'error' ? 'text-down-ink' : 'text-ink-muted'
                 }`}
               >
-                {urlCheck.status === 'ok' && (
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {urlCheck.phase === 'error' && (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
-                {urlCheck.status === 'error' && (
-                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {urlCheck.message}
+                <span className="break-words">{urlCheck.message}</span>
               </p>
             )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="mon-status" className="block text-sm font-semibold">
+              <label htmlFor="mon-status" className="block text-xs font-medium text-ink">
                 Expected HTTP status
               </label>
               <input
@@ -232,12 +239,12 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
                 required
                 value={expectedStatus}
                 onChange={(e) => setExpectedStatus(e.target.value)}
-                className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 font-mono text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ink"
+                className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:bg-surface focus:outline-none"
               />
             </div>
 
             <div>
-              <label htmlFor="mon-timeout" className="block text-sm font-semibold">
+              <label htmlFor="mon-timeout" className="block text-xs font-medium text-ink">
                 Timeout (ms)
               </label>
               <input
@@ -249,78 +256,64 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
                 required
                 value={timeoutMs}
                 onChange={(e) => setTimeoutMs(e.target.value)}
-                className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 font-mono text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ink"
+                className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:bg-surface focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="space-y-2.5 rounded-lg border border-line bg-sunken/50 p-3.5 text-sm">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={isPublic}
-                onChange={(e) => {
-                  setIsPublic(e.target.checked);
-                  if (!e.target.checked) setShowUrlPublicly(false);
-                }}
-                className="mt-0.5 h-4 w-4 accent-ink"
-              />
-              <span>
-                <strong className="font-semibold">Show on public status page</strong>
-                <span className="block text-xs text-ink-muted">
-                  Only name, status, uptime bars, and latency appear unless you opt into the host
-                  below.
-                </span>
-              </span>
-            </label>
+          <div className="space-y-3.5 rounded-[5px] border border-line bg-canvas p-3.5">
+            <ToggleSwitch
+              id="mon-public"
+              checked={isPublic}
+              onChange={(next) => {
+                setIsPublic(next);
+                if (!next) setShowUrlPublicly(false);
+              }}
+              label="Show on public status page"
+              description="Only name, status, uptime bars, and latency appear unless you opt in below."
+            />
 
             {isPublic && (
-              <label className="flex cursor-pointer items-start gap-2.5 pl-6">
-                <input
-                  type="checkbox"
+              <div className="border-t border-line pt-3">
+                <ToggleSwitch
+                  id="mon-show-host"
                   checked={showUrlPublicly}
-                  onChange={(e) => setShowUrlPublicly(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-ink"
+                  onChange={setShowUrlPublicly}
+                  label="Display sanitized hostname"
+                  description="Shows host only — never paths or query strings."
                 />
-                <span className="text-xs text-ink-muted">
-                  Display sanitized hostname (never query strings or paths) on the public page
-                </span>
-              </label>
+              </div>
             )}
 
             {initialMonitor && (
-              <label className="flex cursor-pointer items-start gap-2.5 border-t border-line pt-2.5">
-                <input
-                  type="checkbox"
+              <div className="border-t border-line pt-3">
+                <ToggleSwitch
+                  id="mon-paused"
                   checked={isPaused}
-                  onChange={(e) => setIsPaused(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-ink"
+                  onChange={setIsPaused}
+                  label="Pause checks"
+                  description="Skipped by the runner without opening or resolving incidents."
                 />
-                <span>
-                  <strong className="font-semibold">Pause checks</strong>
-                  <span className="block text-xs text-ink-muted">
-                    Skipped by the runner without opening or resolving incidents.
-                  </span>
-                </span>
-              </label>
+              </div>
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
             <button
               type="button"
               onClick={onClose}
-              className="jar-button bg-surface px-4 py-2 text-sm text-ink"
+              className="jar-btn jar-btn-surface px-4 py-2 text-sm"
             >
               Cancel
             </button>
-            <button
+            <MorphButton
               type="submit"
-              disabled={saving}
-              className="jar-button bg-ink px-4 py-2 text-sm text-surface disabled:opacity-60"
-            >
-              {saving ? 'Saving...' : initialMonitor ? 'Save changes' : 'Create monitor'}
-            </button>
+              phase={savePhase}
+              idleLabel={initialMonitor ? 'Save changes' : 'Create monitor'}
+              loadingLabel="Saving…"
+              successLabel="Saved"
+              errorLabel={initialMonitor ? 'Retry save' : 'Retry create'}
+            />
           </div>
         </form>
       </div>
@@ -331,6 +324,7 @@ function MonitorFormDialog({ initialMonitor, onClose, onSave }: MonitorFormDialo
 export function MonitorFormModal({
   open,
   initialMonitor,
+  triggerOrigin,
   onClose,
   onSave,
 }: MonitorFormModalProps) {
@@ -339,6 +333,7 @@ export function MonitorFormModal({
     <MonitorFormDialog
       key={initialMonitor?.id ?? 'new'}
       initialMonitor={initialMonitor}
+      triggerOrigin={triggerOrigin}
       onClose={onClose}
       onSave={onSave}
     />

@@ -2,11 +2,19 @@ import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Mail } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
+import { MorphButton, type MorphPhase } from '../components/MorphButton';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { TurnstileWidget } from '../components/TurnstileWidget';
 import { useAuth } from '../hooks/useAuth';
 import { supabase, turnstileSiteKey } from '../lib/supabase';
 
 type AuthMode = 'signin' | 'signup' | 'reset';
+
+const AUTH_TABS = [
+  { value: 'signin', label: 'Sign in' },
+  { value: 'signup', label: 'Sign up' },
+  { value: 'reset', label: 'Reset' },
+] as const;
 
 export function LoginPage() {
   const { user, loading, isConfigured, isPasswordRecovery, clearPasswordRecovery } = useAuth();
@@ -17,14 +25,14 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<MorphPhase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-canvas px-6 py-12">
-        <p className="font-mono text-sm text-ink-muted">Loading session...</p>
+      <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
+        <p className="font-mono text-xs text-ink-muted">Loading session…</p>
       </main>
     );
   }
@@ -49,7 +57,7 @@ export function LoginPage() {
 
     if (!requireCaptchaIfEnabled()) return;
 
-    setSubmitting(true);
+    setSubmitPhase('loading');
     try {
       const captchaOpt = captchaToken ? { captchaToken } : undefined;
 
@@ -60,6 +68,7 @@ export function LoginPage() {
           options: captchaOpt,
         });
         if (signInError) throw signInError;
+        setSubmitPhase('success');
         navigate('/dashboard', { replace: true });
       } else if (mode === 'signup') {
         const { data, error: signUpError } = await supabase.auth.signUp({
@@ -71,6 +80,7 @@ export function LoginPage() {
           },
         });
         if (signUpError) throw signUpError;
+        setSubmitPhase('success');
         if (data.session) {
           navigate('/dashboard', { replace: true });
         } else {
@@ -82,12 +92,12 @@ export function LoginPage() {
           ...captchaOpt,
         });
         if (resetError) throw resetError;
+        setSubmitPhase('success');
         setNotice('If an account exists for that email, a password reset link is on its way.');
       }
     } catch (err) {
+      setSubmitPhase('error');
       setError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -102,16 +112,16 @@ export function LoginPage() {
       return;
     }
 
-    setSubmitting(true);
+    setSubmitPhase('loading');
     try {
       const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
       if (updateError) throw updateError;
+      setSubmitPhase('success');
       clearPasswordRecovery();
       navigate('/dashboard', { replace: true });
     } catch (err) {
+      setSubmitPhase('error');
       setError(err instanceof Error ? err.message : 'Could not update password.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -131,23 +141,32 @@ export function LoginPage() {
     }
   };
 
+  const idleLabel =
+    mode === 'signin'
+      ? 'Sign in with email'
+      : mode === 'signup'
+        ? 'Create account'
+        : 'Send reset link';
+
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-canvas px-6 py-12">
-      <div className="w-full max-w-md">
+    <main className="flex min-h-screen w-full flex-col items-center justify-center overflow-x-clip bg-canvas px-4 py-10 sm:px-6">
+      <div className="w-full max-w-[400px] min-w-0">
         <Link
           to="/"
-          className="mb-5 inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted hover:text-ink"
+          className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted transition-colors hover:text-ink"
         >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to PingJar
         </Link>
 
-        <section className="jar-card p-6">
+        <section className="jar-card w-full min-w-0 p-5 sm:p-6">
           <div className="flex items-center gap-2.5">
-            <BrandMark className="h-8 w-8" />
-            <div>
-              <h1 className="text-lg font-bold leading-tight tracking-tight">PingJar</h1>
-              <p className="text-xs text-ink-muted">
+            <BrandMark className="h-7 w-7 shrink-0" />
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold leading-tight tracking-tight text-ink">
+                PingJar
+              </h1>
+              <p className="truncate text-xs text-ink-muted">
                 {isPasswordRecovery
                   ? 'Set a new password'
                   : mode === 'signin'
@@ -162,7 +181,7 @@ export function LoginPage() {
           {!isConfigured && (
             <div
               role="alert"
-              className="mt-5 rounded-lg border-[1.5px] border-degraded bg-degraded-tint px-3.5 py-2.5 text-xs leading-relaxed text-ink"
+              className="mt-5 rounded-[5px] border border-line bg-sunken px-3 py-2.5 text-xs leading-relaxed text-ink"
             >
               {import.meta.env.DEV ? (
                 <>
@@ -184,7 +203,7 @@ export function LoginPage() {
           {error && (
             <div
               role="alert"
-              className="mt-4 rounded-lg border-[1.5px] border-down bg-down-tint px-3 py-2 text-sm text-down"
+              className="mt-4 rounded-[5px] border border-down/40 bg-down-tint px-3 py-2 text-xs text-down-ink"
             >
               {error}
             </div>
@@ -193,7 +212,7 @@ export function LoginPage() {
           {notice && (
             <div
               role="status"
-              className="mt-4 rounded-lg border-[1.5px] border-up bg-up-tint px-3 py-2 text-sm text-up"
+              className="mt-4 rounded-[5px] border border-line bg-sunken px-3 py-2 text-xs text-ink"
             >
               {notice}
             </div>
@@ -202,7 +221,7 @@ export function LoginPage() {
           {isPasswordRecovery ? (
             <form onSubmit={(e) => void handleUpdatePassword(e)} className="mt-5 space-y-4">
               <div>
-                <label htmlFor="new-password" className="block text-sm font-semibold">
+                <label htmlFor="new-password" className="block text-xs font-medium text-ink">
                   New password
                 </label>
                 <input
@@ -213,49 +232,38 @@ export function LoginPage() {
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+                  className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
                 />
               </div>
-              <button
+              <MorphButton
                 type="submit"
-                disabled={submitting || !isConfigured}
-                className="jar-button w-full bg-ink px-4 py-2.5 text-sm text-surface disabled:opacity-60"
-              >
-                {submitting ? 'Updating...' : 'Update password'}
-              </button>
+                disabled={!isConfigured}
+                phase={submitPhase}
+                idleLabel="Update password"
+                loadingLabel="Updating…"
+                successLabel="Updated"
+                className="w-full"
+              />
             </form>
           ) : (
             <>
-              <div className="mt-5 grid grid-cols-3 gap-1 rounded-lg border border-line bg-sunken p-1 text-xs font-semibold">
-                {(
-                  [
-                    ['signin', 'Sign in'],
-                    ['signup', 'Sign up'],
-                    ['reset', 'Reset'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => {
-                      setMode(value);
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className={`rounded-md py-1.5 transition ${
-                      mode === value
-                        ? 'border-[1.5px] border-ink bg-surface text-ink'
-                        : 'text-ink-muted hover:text-ink'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="mt-5">
+                <SegmentedTabs
+                  ariaLabel="Authentication mode"
+                  tabs={AUTH_TABS}
+                  value={mode}
+                  onChange={(next) => {
+                    setMode(next);
+                    setSubmitPhase('idle');
+                    setError(null);
+                    setNotice(null);
+                  }}
+                />
               </div>
 
               <form onSubmit={(e) => void handlePasswordSubmit(e)} className="mt-5 space-y-4">
                 <div>
-                  <label htmlFor="auth-email" className="block text-sm font-semibold">
+                  <label htmlFor="auth-email" className="block text-xs font-medium text-ink">
                     Email
                   </label>
                   <input
@@ -266,13 +274,13 @@ export function LoginPage() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+                    className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
                   />
                 </div>
 
                 {mode !== 'reset' && (
                   <div>
-                    <label htmlFor="auth-password" className="block text-sm font-semibold">
+                    <label htmlFor="auth-password" className="block text-xs font-medium text-ink">
                       Password
                     </label>
                     <input
@@ -284,32 +292,28 @@ export function LoginPage() {
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={mode === 'signup' ? 'At least 8 characters' : '••••••••'}
-                      className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+                      className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
                     />
                   </div>
                 )}
 
                 <TurnstileWidget onTokenChange={setCaptchaToken} />
 
-                <button
+                <MorphButton
                   type="submit"
-                  disabled={submitting || !isConfigured}
-                  className="jar-button w-full bg-ink px-4 py-2.5 text-sm text-surface disabled:opacity-60"
-                >
-                  <Mail className="h-4 w-4" aria-hidden="true" />
-                  {submitting
-                    ? 'Please wait...'
-                    : mode === 'signin'
-                      ? 'Sign in with email'
-                      : mode === 'signup'
-                        ? 'Create account'
-                        : 'Send reset link'}
-                </button>
+                  disabled={!isConfigured}
+                  phase={submitPhase}
+                  idleLabel={idleLabel}
+                  loadingLabel="Please wait…"
+                  successLabel={mode === 'reset' ? 'Link sent' : 'Done'}
+                  icon={<Mail className="h-3.5 w-3.5" aria-hidden="true" />}
+                  className="w-full"
+                />
               </form>
 
               {mode !== 'reset' && (
                 <>
-                  <div className="my-4 flex items-center gap-3 text-xs text-ink-muted">
+                  <div className="my-4 flex items-center gap-3 text-[11px] text-ink-subtle">
                     <span className="h-px flex-1 bg-line" />
                     <span>or</span>
                     <span className="h-px flex-1 bg-line" />
@@ -319,7 +323,7 @@ export function LoginPage() {
                     type="button"
                     disabled={!isConfigured}
                     onClick={() => void handleGoogleSignIn()}
-                    className="jar-button w-full bg-surface px-4 py-2.5 text-sm text-ink disabled:opacity-60"
+                    className="jar-btn jar-btn-surface w-full px-4 py-2 text-sm disabled:opacity-55"
                   >
                     Continue with Google
                   </button>

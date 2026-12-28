@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import {
   AlertTriangle,
   ExternalLink,
@@ -7,12 +7,13 @@ import {
   Pencil,
   Play,
   Plus,
-  Trash2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { HoldConfirmButton } from '../components/HoldConfirmButton';
 import { MiniBar24h } from '../components/MiniBar24h';
 import { MonitorFormModal } from '../components/MonitorFormModal';
+import { DashboardSkeleton } from '../components/Skeleton';
 import { StatusPill } from '../components/StatusPill';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
@@ -26,6 +27,13 @@ import {
 } from '../lib/uptime';
 import type { MonitorFormValues } from '../lib/validation';
 
+function computeOrigin(event: MouseEvent<HTMLButtonElement>): string {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const x = Math.round(((rect.left + rect.width / 2) / Math.max(window.innerWidth, 1)) * 100);
+  const y = Math.round(((rect.top + rect.height / 2) / Math.max(window.innerHeight, 1)) * 100);
+  return `${x}% ${y}%`;
+}
+
 export function DashboardPage() {
   const { user } = useAuth();
   const [monitors, setMonitors] = useState<MonitorRecord[]>([]);
@@ -36,6 +44,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [triggerOrigin, setTriggerOrigin] = useState('center center');
   const [editingMonitor, setEditingMonitor] = useState<MonitorRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -122,6 +131,12 @@ export function DashboardPage() {
     };
   }, [monitors, openIncidents]);
 
+  const openModal = (monitor: MonitorRecord | null, event: MouseEvent<HTMLButtonElement>) => {
+    setTriggerOrigin(computeOrigin(event));
+    setEditingMonitor(monitor);
+    setModalOpen(true);
+  };
+
   const handleSaveMonitor = async (values: MonitorFormValues, editingId: string | null) => {
     if (!supabase || !user) return;
     if (editingId) {
@@ -172,10 +187,6 @@ export function DashboardPage() {
 
   const handleDelete = async (monitor: MonitorRecord) => {
     if (!supabase) return;
-    const confirmed = window.confirm(
-      `Delete "${monitor.name}" and all its checks, rollups, and incidents?`,
-    );
-    if (!confirmed) return;
     setBusyId(monitor.id);
     setError(null);
     const { error: deleteError } = await supabase.from('monitors').delete().eq('id', monitor.id);
@@ -189,20 +200,17 @@ export function DashboardPage() {
 
   return (
     <AppShell>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Monitors</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">Monitors</h1>
           <p className="mt-0.5 text-sm text-ink-muted">
-            HTTP(S) checks run ~every 5 min with a 10s default timeout and 1 retry.
+            Checks run ~every 5 min with a 10s default timeout and 1 retry.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => {
-            setEditingMonitor(null);
-            setModalOpen(true);
-          }}
-          className="jar-button bg-ink px-4 py-2 text-sm text-surface"
+          onClick={(e) => openModal(null, e)}
+          className="jar-btn jar-btn-primary whitespace-nowrap px-3.5 py-2 text-sm"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           Add monitor
@@ -212,20 +220,22 @@ export function DashboardPage() {
       {/* Summary strip */}
       <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Summary">
         {[
-          { label: 'Total monitors', value: summary.total, tone: 'text-ink' },
-          { label: 'Operational', value: summary.up, tone: 'text-up' },
-          { label: 'Down', value: summary.down, tone: summary.down > 0 ? 'text-down' : 'text-ink' },
+          { label: 'Total', value: summary.total, tone: 'text-ink' },
+          { label: 'Operational', value: summary.up, tone: summary.up > 0 ? 'text-up-ink' : 'text-ink' },
+          { label: 'Down', value: summary.down, tone: summary.down > 0 ? 'text-down-ink' : 'text-ink' },
           {
             label: 'Open incidents',
             value: summary.openIncidents,
-            tone: summary.openIncidents > 0 ? 'text-down' : 'text-ink',
+            tone: summary.openIncidents > 0 ? 'text-down-ink' : 'text-ink',
           },
         ].map((stat) => (
-          <div key={stat.label} className="jar-card px-4 py-3">
-            <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+          <div key={stat.label} className="jar-card min-w-0 px-4 py-3">
+            <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
               {stat.label}
             </p>
-            <p className={`mt-1 text-2xl font-bold tabular-nums ${stat.tone}`}>{stat.value}</p>
+            <p className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${stat.tone}`}>
+              {stat.value}
+            </p>
           </div>
         ))}
       </section>
@@ -233,7 +243,7 @@ export function DashboardPage() {
       {error && (
         <div
           role="alert"
-          className="mt-5 rounded-lg border-[1.5px] border-down bg-down-tint px-4 py-3 text-sm text-down"
+          className="mt-5 rounded-[5px] border border-down/40 bg-down-tint px-4 py-3 text-sm text-down-ink"
         >
           {error}
         </div>
@@ -243,10 +253,10 @@ export function DashboardPage() {
       {openIncidents.length > 0 && (
         <section
           role="alert"
-          className="mt-6 rounded-xl border-[1.5px] border-down bg-down-tint p-4"
+          className="mt-6 rounded-[6px] border border-down/40 bg-down-tint p-4"
         >
-          <div className="flex items-center gap-2 font-bold text-down">
-            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+          <div className="flex items-center gap-2 text-sm font-semibold text-down-ink">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               {openIncidents.length} active {openIncidents.length === 1 ? 'incident' : 'incidents'}
             </span>
@@ -255,16 +265,20 @@ export function DashboardPage() {
             {openIncidents.map((incident) => {
               const target = monitorById.get(incident.monitor_id);
               return (
-                <li key={incident.id} className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-ink">
-                    <strong>{target?.name ?? 'Monitor'}</strong> — {incident.summary}{' '}
+                <li
+                  key={incident.id}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="min-w-0 break-words text-ink">
+                    <strong className="font-medium">{target?.name ?? 'Monitor'}</strong> —{' '}
+                    {incident.summary}{' '}
                     <span className="font-mono text-xs text-ink-muted tabular-nums">
                       (open {formatDuration(incident.opened_at, null)})
                     </span>
                   </span>
                   <Link
                     to={`/monitors/${incident.monitor_id}`}
-                    className="font-mono text-xs font-semibold text-down underline underline-offset-2"
+                    className="shrink-0 font-mono text-xs font-medium text-down-ink underline underline-offset-2"
                   >
                     Inspect
                   </Link>
@@ -276,50 +290,50 @@ export function DashboardPage() {
       )}
 
       {/* Monitors list */}
-      <section className="mt-6">
+      <section className="mt-6 min-w-0">
         {loading ? (
-          <p className="py-12 text-center font-mono text-sm text-ink-muted">Loading monitors...</p>
+          <DashboardSkeleton />
         ) : monitors.length === 0 ? (
-          <div className="jar-card flex flex-col items-center px-6 py-12 text-center">
-            <h2 className="text-lg font-bold">Your jar is empty</h2>
+          <div className="pj-fade-in jar-card flex flex-col items-center px-6 py-12 text-center">
+            <h2 className="text-base font-semibold text-ink">No monitors yet</h2>
             <p className="mt-1.5 max-w-md text-sm text-ink-muted">
               Add your first HTTP(S) endpoint to start tracking uptime, latency, and incidents.
             </p>
             <button
               type="button"
-              onClick={() => {
-                setEditingMonitor(null);
-                setModalOpen(true);
-              }}
-              className="jar-button mt-5 bg-ink px-4 py-2 text-sm text-surface"
+              onClick={(e) => openModal(null, e)}
+              className="jar-btn jar-btn-primary mt-5 px-4 py-2 text-sm"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add your first monitor
             </button>
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="pj-fade-in grid gap-4 md:grid-cols-2">
             {monitors.map((monitor) => {
               const buckets = buildLast24hBuckets(checksByMonitor.get(monitor.id) ?? []);
               const busy = busyId === monitor.id;
 
               return (
-                <article key={monitor.id} className="jar-card flex flex-col p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                <article
+                  key={monitor.id}
+                  className="jar-card flex min-w-0 flex-col p-4 transition-colors hover:border-ink/40 sm:p-5"
+                >
+                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
                           to={`/monitors/${monitor.id}`}
-                          className="truncate text-base font-bold hover:underline"
+                          className="truncate text-[15px] font-semibold text-ink hover:underline"
                         >
                           {monitor.name}
                         </Link>
                         {monitor.is_public && (
                           <span
                             title="Included on your public status page"
-                            className="inline-flex items-center gap-1 rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-line bg-sunken px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-muted"
                           >
-                            <Globe className="h-3 w-3" aria-hidden="true" />
+                            <Globe className="h-2.5 w-2.5" aria-hidden="true" />
                             Public
                           </span>
                         )}
@@ -335,23 +349,35 @@ export function DashboardPage() {
                     <MiniBar24h buckets={buckets} />
                   </div>
 
-                  <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-line bg-sunken/50 px-3 py-2 font-mono text-xs tabular-nums">
-                    <div>
-                      <span className="block text-[10px] uppercase text-ink-muted">Latency</span>
-                      <strong className="text-ink">{formatLatency(monitor.last_latency_ms)}</strong>
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 font-mono text-[11px] tabular-nums sm:text-xs">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-ink-subtle">
+                        Latency
+                      </span>
+                      <strong className="block truncate font-medium text-ink">
+                        {formatLatency(monitor.last_latency_ms)}
+                      </strong>
                     </div>
-                    <div>
-                      <span className="block text-[10px] uppercase text-ink-muted">Expect</span>
-                      <strong className="text-ink">HTTP {monitor.expected_status}</strong>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-ink-subtle">
+                        Expect
+                      </span>
+                      <strong className="block truncate font-medium text-ink">
+                        HTTP {monitor.expected_status}
+                      </strong>
                     </div>
-                    <div>
-                      <span className="block text-[10px] uppercase text-ink-muted">Checked</span>
-                      <strong className="text-ink">{formatRelativeTime(monitor.last_checked_at)}</strong>
+                    <div className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-ink-subtle">
+                        Checked
+                      </span>
+                      <strong className="block truncate font-medium text-ink">
+                        {formatRelativeTime(monitor.last_checked_at)}
+                      </strong>
                     </div>
                   </div>
 
                   {monitor.last_error && monitor.current_status === 'down' && (
-                    <p className="mt-3 rounded-lg border border-down/30 bg-down-tint/60 px-2.5 py-1.5 font-mono text-[11px] text-down">
+                    <p className="mt-3 break-words rounded-[4px] border border-down/30 bg-down-tint px-2.5 py-1.5 font-mono text-[11px] text-down-ink">
                       {monitor.last_error}
                     </p>
                   )}
@@ -359,52 +385,48 @@ export function DashboardPage() {
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
                     <Link
                       to={`/monitors/${monitor.id}`}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-ink hover:underline"
+                      className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-ink hover:underline"
                     >
-                      View details
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      Details
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
                     </Link>
 
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleTogglePause(monitor)}
-                        className="rounded-lg border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink hover:border-ink disabled:opacity-50"
+                        className="jar-btn jar-btn-surface pj-squash px-2.5 py-1 text-xs disabled:opacity-50"
                       >
                         {monitor.is_paused ? (
-                          <span className="inline-flex items-center gap-1">
+                          <>
                             <Play className="h-3 w-3" aria-hidden="true" />
                             Resume
-                          </span>
+                          </>
                         ) : (
-                          <span className="inline-flex items-center gap-1">
+                          <>
                             <Pause className="h-3 w-3" aria-hidden="true" />
                             Pause
-                          </span>
+                          </>
                         )}
                       </button>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => {
-                          setEditingMonitor(monitor);
-                          setModalOpen(true);
-                        }}
+                        onClick={(e) => openModal(monitor, e)}
                         aria-label={`Edit ${monitor.name}`}
-                        className="rounded-lg border border-line bg-canvas p-1.5 text-ink hover:border-ink disabled:opacity-50"
+                        className="jar-btn jar-btn-surface p-1.5 disabled:opacity-50"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
-                      <button
-                        type="button"
+                      <HoldConfirmButton
+                        compact
                         disabled={busy}
-                        onClick={() => void handleDelete(monitor)}
-                        aria-label={`Delete ${monitor.name}`}
-                        className="rounded-lg border border-line bg-canvas p-1.5 text-down hover:border-down hover:bg-down-tint disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+                        label="Delete"
+                        holdingLabel="Hold…"
+                        ariaLabel={`Delete ${monitor.name}`}
+                        onConfirm={() => void handleDelete(monitor)}
+                      />
                     </div>
                   </div>
                 </article>
@@ -417,6 +439,7 @@ export function DashboardPage() {
       <MonitorFormModal
         open={modalOpen}
         initialMonitor={editingMonitor}
+        triggerOrigin={triggerOrigin}
         onClose={() => setModalOpen(false)}
         onSave={handleSaveMonitor}
       />

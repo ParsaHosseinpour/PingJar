@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { ExternalLink, Pencil, Plus, Send } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
+import { HoldConfirmButton } from '../components/HoldConfirmButton';
+import { MorphButton, type MorphPhase } from '../components/MorphButton';
+import { SettingsSkeleton } from '../components/Skeleton';
+import { ToggleSwitch } from '../components/ToggleSwitch';
 import { useAuth } from '../hooks/useAuth';
 import { supabase } from '../lib/supabase';
 import type { AlertChannelRecord, AlertChannelType, StatusPageRecord } from '../lib/types';
@@ -26,7 +30,7 @@ export function SettingsPage() {
   const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
   );
-  const [savingPage, setSavingPage] = useState(false);
+  const [pageSavePhase, setPageSavePhase] = useState<MorphPhase>('idle');
 
   // Alert channels state
   const [channels, setChannels] = useState<AlertChannelRecord[]>([]);
@@ -36,12 +40,15 @@ export function SettingsPage() {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [channelEnabled, setChannelEnabled] = useState(true);
   const [channelMsg, setChannelMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [savingChannel, setSavingChannel] = useState(false);
-  const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [channelSavePhase, setChannelSavePhase] = useState<MorphPhase>('idle');
+  const [testState, setTestState] = useState<{ key: string; phase: MorphPhase }>({
+    key: '',
+    phase: 'idle',
+  });
 
   // Danger zone state
   const [deleteConfirm, setDeleteConfirm] = useState('');
-  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deletePhase, setDeletePhase] = useState<MorphPhase>('idle');
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -106,7 +113,7 @@ export function SettingsPage() {
       return;
     }
 
-    setSavingPage(true);
+    setPageSavePhase('loading');
     const { error } = await supabase.from('status_pages').upsert(
       {
         user_id: user.id,
@@ -117,9 +124,9 @@ export function SettingsPage() {
       },
       { onConflict: 'user_id' },
     );
-    setSavingPage(false);
 
     if (error) {
+      setPageSavePhase('error');
       setStatusMessage({
         kind: 'err',
         text:
@@ -130,6 +137,7 @@ export function SettingsPage() {
       return;
     }
     setSlug(parsed.data.slug);
+    setPageSavePhase('success');
     setStatusMessage({ kind: 'ok', text: 'Status page settings saved.' });
   };
 
@@ -139,6 +147,7 @@ export function SettingsPage() {
     setChannelType('discord');
     setWebhookUrl('');
     setChannelEnabled(true);
+    setChannelSavePhase('idle');
   };
 
   const handleSaveChannel = async (event: FormEvent) => {
@@ -160,7 +169,7 @@ export function SettingsPage() {
       return;
     }
 
-    setSavingChannel(true);
+    setChannelSavePhase('loading');
     const result = editingChannelId
       ? await supabase
           .from('alert_channels')
@@ -178,14 +187,15 @@ export function SettingsPage() {
           webhook_url: parsed.data.webhook_url,
           is_enabled: parsed.data.is_enabled,
         });
-    setSavingChannel(false);
 
     if (result.error) {
+      setChannelSavePhase('error');
       setChannelMsg({ kind: 'err', text: result.error.message });
       return;
     }
 
     resetChannelForm();
+    setChannelSavePhase('success');
     setChannelMsg({ kind: 'ok', text: 'Alert channel saved.' });
     await loadSettings();
   };
@@ -201,7 +211,7 @@ export function SettingsPage() {
       return;
     }
 
-    setTestingKey(key);
+    setTestState({ key, phase: 'loading' });
     setChannelMsg(null);
     try {
       const response = await fetch('/api/webhooks/test', {
@@ -218,11 +228,13 @@ export function SettingsPage() {
         error?: string | null;
       };
       if (response.ok && data.ok) {
+        setTestState({ key, phase: 'success' });
         setChannelMsg({
           kind: 'ok',
           text: `Test ping delivered (HTTP ${data.statusCode ?? 200}).`,
         });
       } else {
+        setTestState({ key, phase: 'error' });
         setChannelMsg({
           kind: 'err',
           text: data.error ?? 'Test ping failed.',
@@ -232,15 +244,13 @@ export function SettingsPage() {
         await loadSettings();
       }
     } catch {
+      setTestState({ key, phase: 'error' });
       setChannelMsg({ kind: 'err', text: 'Could not reach /api/webhooks/test.' });
-    } finally {
-      setTestingKey(null);
     }
   };
 
   const handleDeleteChannel = async (channel: AlertChannelRecord) => {
     if (!supabase) return;
-    if (!window.confirm(`Delete alert channel "${channel.name}"?`)) return;
     const { error } = await supabase.from('alert_channels').delete().eq('id', channel.id);
     if (error) {
       setChannelMsg({ kind: 'err', text: error.message });
@@ -254,7 +264,7 @@ export function SettingsPage() {
     event.preventDefault();
     if (!session?.access_token || deleteConfirm !== 'DELETE') return;
     setDeleteError(null);
-    setDeletingAccount(true);
+    setDeletePhase('loading');
 
     try {
       const response = await fetch('/api/account', {
@@ -269,33 +279,34 @@ export function SettingsPage() {
         const data = (await response.json()) as { error?: string };
         throw new Error(data.error ?? 'Could not delete account.');
       }
+      setDeletePhase('success');
       await signOut();
       navigate('/', { replace: true });
     } catch (err) {
+      setDeletePhase('error');
       setDeleteError(err instanceof Error ? err.message : 'Account deletion failed.');
-      setDeletingAccount(false);
     }
   };
 
   return (
     <AppShell>
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Settings &amp; alerts</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink">Settings &amp; alerts</h1>
         <p className="mt-0.5 text-sm text-ink-muted">
           Configure your shareable status page, webhook alert channels, and account.
         </p>
       </div>
 
       {loading ? (
-        <p className="py-12 text-center font-mono text-sm text-ink-muted">Loading settings...</p>
+        <SettingsSkeleton />
       ) : (
-        <div className="mt-6 space-y-6">
+        <div className="pj-fade-in mt-6 space-y-5">
           {/* Status page settings */}
-          <section className="jar-card p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
-              <div>
-                <h2 className="text-lg font-bold">Public status page</h2>
-                <p className="text-xs text-ink-muted">
+          <section className="jar-card min-w-0 p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-ink">Public status page</h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
                   One shareable URL showing only monitors marked public. Emails, user IDs, and
                   webhooks are never exposed.
                 </p>
@@ -303,10 +314,10 @@ export function SettingsPage() {
               {slug && isEnabled && (
                 <Link
                   to={`/status/${slug}`}
-                  className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-up underline underline-offset-2"
+                  className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
                 >
                   /status/{slug}
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </Link>
               )}
             </div>
@@ -314,10 +325,10 @@ export function SettingsPage() {
             {statusMessage && (
               <div
                 role={statusMessage.kind === 'err' ? 'alert' : 'status'}
-                className={`mt-4 rounded-lg border-[1.5px] px-3 py-2 text-sm ${
+                className={`mt-4 rounded-[5px] border px-3 py-2 text-xs ${
                   statusMessage.kind === 'err'
-                    ? 'border-down bg-down-tint text-down'
-                    : 'border-up bg-up-tint text-up'
+                    ? 'border-down/40 bg-down-tint text-down-ink'
+                    : 'border-line bg-sunken text-ink'
                 }`}
               >
                 {statusMessage.text}
@@ -326,12 +337,12 @@ export function SettingsPage() {
 
             <form onSubmit={(e) => void handleSaveStatusPage(e)} className="mt-4 space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="sp-slug" className="block text-sm font-semibold">
+                <div className="min-w-0">
+                  <label htmlFor="sp-slug" className="block text-xs font-medium text-ink">
                     URL slug
                   </label>
-                  <div className="mt-1 flex items-center rounded-lg border-[1.5px] border-ink bg-canvas">
-                    <span className="border-r border-line px-2.5 py-2 font-mono text-xs text-ink-muted">
+                  <div className="mt-1.5 flex min-w-0 items-center rounded-[5px] border border-line bg-canvas focus-within:border-ink focus-within:bg-surface">
+                    <span className="shrink-0 border-r border-line px-2.5 py-2 font-mono text-xs text-ink-muted">
                       /status/
                     </span>
                     <input
@@ -340,14 +351,17 @@ export function SettingsPage() {
                       required
                       maxLength={48}
                       value={slug}
-                      onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                      onChange={(e) => {
+                        setSlug(e.target.value.toLowerCase());
+                        setPageSavePhase('idle');
+                      }}
                       placeholder="my-apps"
-                      className="w-full rounded-r-lg bg-transparent px-2.5 py-2 font-mono text-xs focus:outline-none"
+                      className="min-w-0 flex-1 rounded-r-[5px] bg-transparent px-2.5 py-2 font-mono text-xs text-ink focus:outline-none"
                     />
                   </div>
                 </div>
-                <div>
-                  <label htmlFor="sp-title" className="block text-sm font-semibold">
+                <div className="min-w-0">
+                  <label htmlFor="sp-title" className="block text-xs font-medium text-ink">
                     Page title
                   </label>
                   <input
@@ -356,15 +370,18 @@ export function SettingsPage() {
                     required
                     maxLength={80}
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      setPageSavePhase('idle');
+                    }}
                     placeholder="Acme Service Status"
-                    className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+                    className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="sp-desc" className="block text-sm font-semibold">
+                <label htmlFor="sp-desc" className="block text-xs font-medium text-ink">
                   Short description
                 </label>
                 <input
@@ -372,49 +389,55 @@ export function SettingsPage() {
                   type="text"
                   maxLength={240}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    setPageSavePhase('idle');
+                  }}
                   placeholder="Live uptime for our web app and API."
-                  className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ink"
+                  className="mt-1.5 w-full rounded-[5px] border border-line bg-canvas px-3 py-2 text-sm text-ink transition-colors focus:border-ink focus:bg-surface focus:outline-none"
                 />
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                <input
-                  type="checkbox"
+              <div className="rounded-[5px] border border-line bg-canvas p-3.5">
+                <ToggleSwitch
+                  id="sp-enabled"
                   checked={isEnabled}
-                  onChange={(e) => setIsEnabled(e.target.checked)}
-                  className="h-4 w-4 accent-ink"
+                  onChange={(next) => {
+                    setIsEnabled(next);
+                    setPageSavePhase('idle');
+                  }}
+                  label="Enable public status page"
+                  description="When disabled, /status/:slug returns 404 with noindex headers."
                 />
-                <span>Enable public status page</span>
-              </label>
+              </div>
 
-              <button
+              <MorphButton
                 type="submit"
-                disabled={savingPage}
-                className="jar-button bg-ink px-4 py-2 text-sm text-surface disabled:opacity-60"
-              >
-                {savingPage ? 'Saving...' : 'Save status page'}
-              </button>
+                phase={pageSavePhase}
+                idleLabel="Save status page"
+                loadingLabel="Saving…"
+                successLabel="Saved"
+              />
             </form>
           </section>
 
           {/* Alert channels */}
-          <section className="jar-card p-6">
-            <div className="border-b border-line pb-3">
-              <h2 className="text-lg font-bold">Webhook alert channels</h2>
-              <p className="text-xs text-ink-muted">
-                Sent on confirmed down and recovery. Validated with the same strict SSRF guard (0
-                redirects, ports 80/443 only).
+          <section className="jar-card min-w-0 p-5 sm:p-6">
+            <div className="border-b border-line pb-3.5">
+              <h2 className="text-base font-semibold text-ink">Webhook alert channels</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Sent on confirmed down and recovery. Guarded by the same SSRF rules (0 redirects,
+                ports 80/443 only).
               </p>
             </div>
 
             {channelMsg && (
               <div
                 role={channelMsg.kind === 'err' ? 'alert' : 'status'}
-                className={`mt-4 rounded-lg border-[1.5px] px-3 py-2 text-sm ${
+                className={`mt-4 rounded-[5px] border px-3 py-2 text-xs ${
                   channelMsg.kind === 'err'
-                    ? 'border-down bg-down-tint text-down'
-                    : 'border-up bg-up-tint text-up'
+                    ? 'border-down/40 bg-down-tint text-down-ink'
+                    : 'border-line bg-sunken text-ink'
                 }`}
               >
                 {channelMsg.text}
@@ -422,42 +445,45 @@ export function SettingsPage() {
             )}
 
             {channels.length > 0 && (
-              <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-canvas/50">
+              <ul className="mt-4 divide-y divide-line rounded-[5px] border border-line bg-canvas">
                 {channels.map((ch) => (
                   <li
                     key={ch.id}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="font-semibold">{ch.name}</strong>
-                        <span className="rounded-full border border-line bg-sunken px-2 py-0.5 font-mono text-[10px] text-ink-muted">
+                        <strong className="font-medium text-ink">{ch.name}</strong>
+                        <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                           {CHANNEL_TYPE_LABELS[ch.channel_type]}
                         </span>
                         {!ch.is_enabled && (
-                          <span className="font-mono text-[10px] text-ink-muted">(disabled)</span>
+                          <span className="font-mono text-[10px] text-ink-subtle">(disabled)</span>
                         )}
                       </div>
-                      <p className="truncate font-mono text-xs text-ink-muted">
+                      <p className="mt-0.5 truncate font-mono text-xs text-ink-muted">
                         {maskWebhookUrl(ch.webhook_url)}
                       </p>
                       {ch.last_error && (
-                        <p className="mt-0.5 font-mono text-[11px] text-down">
+                        <p className="mt-0.5 break-words font-mono text-[11px] text-down-ink">
                           Last error: {ch.last_error}
                         </p>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <button
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <MorphButton
                         type="button"
-                        disabled={testingKey === `ch-${ch.id}`}
+                        variant="surface"
+                        size="sm"
+                        phase={testState.key === `ch-${ch.id}` ? testState.phase : 'idle'}
+                        idleLabel="Send test"
+                        loadingLabel="Sending…"
+                        successLabel="Sent"
+                        errorLabel="Failed"
+                        icon={<Send className="h-3 w-3" aria-hidden="true" />}
                         onClick={() => void handleTestWebhook(`ch-${ch.id}`, { channelId: ch.id })}
-                        className="jar-button bg-surface px-2.5 py-1 text-xs text-ink disabled:opacity-50"
-                      >
-                        <Send className="h-3 w-3" aria-hidden="true" />
-                        {testingKey === `ch-${ch.id}` ? 'Sending...' : 'Send test'}
-                      </button>
+                      />
                       <button
                         type="button"
                         onClick={() => {
@@ -466,20 +492,20 @@ export function SettingsPage() {
                           setChannelType(ch.channel_type);
                           setWebhookUrl(ch.webhook_url);
                           setChannelEnabled(ch.is_enabled);
+                          setChannelSavePhase('idle');
                         }}
                         aria-label={`Edit ${ch.name}`}
-                        className="rounded-lg border border-line bg-canvas p-1.5 text-ink hover:border-ink"
+                        className="jar-btn jar-btn-surface p-1.5"
                       >
                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteChannel(ch)}
-                        aria-label={`Delete ${ch.name}`}
-                        className="rounded-lg border border-line bg-canvas p-1.5 text-down hover:border-down hover:bg-down-tint"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
+                      <HoldConfirmButton
+                        compact
+                        label="Delete"
+                        holdingLabel="Hold…"
+                        ariaLabel={`Delete ${ch.name}`}
+                        onConfirm={() => void handleDeleteChannel(ch)}
+                      />
                     </div>
                   </li>
                 ))}
@@ -488,17 +514,17 @@ export function SettingsPage() {
 
             <form
               onSubmit={(e) => void handleSaveChannel(e)}
-              className="mt-5 space-y-4 rounded-lg border border-line bg-sunken/40 p-4"
+              className="mt-5 space-y-4 rounded-[5px] border border-line bg-canvas p-4"
             >
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink">
                   {editingChannelId ? 'Edit alert channel' : 'Add alert channel'}
                 </h3>
                 {editingChannelId && (
                   <button
                     type="button"
                     onClick={resetChannelForm}
-                    className="text-xs font-medium text-ink-muted underline"
+                    className="text-xs font-medium text-ink-muted underline underline-offset-2 hover:text-ink"
                   >
                     Cancel edit
                   </button>
@@ -506,8 +532,8 @@ export function SettingsPage() {
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="ch-name" className="block text-xs font-semibold">
+                <div className="min-w-0">
+                  <label htmlFor="ch-name" className="block text-xs font-medium text-ink">
                     Label
                   </label>
                   <input
@@ -516,20 +542,23 @@ export function SettingsPage() {
                     required
                     maxLength={60}
                     value={channelName}
-                    onChange={(e) => setChannelName(e.target.value)}
+                    onChange={(e) => {
+                      setChannelName(e.target.value);
+                      setChannelSavePhase('idle');
+                    }}
                     placeholder="Ops Discord"
-                    className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-1.5 text-sm focus:outline-none"
+                    className="mt-1 w-full rounded-[5px] border border-line bg-surface px-3 py-1.5 text-sm text-ink focus:border-ink focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label htmlFor="ch-type" className="block text-xs font-semibold">
+                <div className="min-w-0">
+                  <label htmlFor="ch-type" className="block text-xs font-medium text-ink">
                     Format
                   </label>
                   <select
                     id="ch-type"
                     value={channelType}
                     onChange={(e) => setChannelType(e.target.value as AlertChannelType)}
-                    className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-1.5 text-sm focus:outline-none"
+                    className="mt-1 w-full rounded-[5px] border border-line bg-surface px-3 py-1.5 text-sm text-ink focus:border-ink focus:outline-none"
                   >
                     <option value="discord">Discord webhook</option>
                     <option value="slack">Slack webhook</option>
@@ -539,7 +568,7 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <label htmlFor="ch-url" className="block text-xs font-semibold">
+                <label htmlFor="ch-url" className="block text-xs font-medium text-ink">
                   Webhook URL
                 </label>
                 <input
@@ -548,38 +577,44 @@ export function SettingsPage() {
                   required
                   maxLength={2048}
                   value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  onChange={(e) => {
+                    setWebhookUrl(e.target.value);
+                    setChannelSavePhase('idle');
+                    if (testState.key === 'draft') setTestState({ key: '', phase: 'idle' });
+                  }}
                   placeholder="https://discord.com/api/webhooks/..."
-                  className="mt-1 w-full rounded-lg border-[1.5px] border-ink bg-canvas px-3 py-1.5 font-mono text-xs focus:outline-none"
+                  className="mt-1 w-full rounded-[5px] border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink focus:border-ink focus:outline-none"
                 />
               </div>
 
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={channelEnabled}
-                  onChange={(e) => setChannelEnabled(e.target.checked)}
-                  className="h-4 w-4 accent-ink"
-                />
-                <span>Enabled</span>
-              </label>
+              <ToggleSwitch
+                id="ch-enabled"
+                checked={channelEnabled}
+                onChange={setChannelEnabled}
+                label="Enabled"
+              />
 
               <div className="flex flex-wrap gap-2">
-                <button
+                <MorphButton
                   type="submit"
-                  disabled={savingChannel}
-                  className="jar-button bg-ink px-4 py-1.5 text-xs text-surface disabled:opacity-60"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  {savingChannel
-                    ? 'Saving...'
-                    : editingChannelId
-                      ? 'Save channel'
-                      : 'Add channel'}
-                </button>
-                <button
+                  size="sm"
+                  phase={channelSavePhase}
+                  idleLabel={editingChannelId ? 'Save channel' : 'Add channel'}
+                  loadingLabel="Saving…"
+                  successLabel="Saved"
+                  icon={<Plus className="h-3.5 w-3.5" aria-hidden="true" />}
+                />
+                <MorphButton
                   type="button"
-                  disabled={!webhookUrl.trim() || testingKey === 'draft'}
+                  variant="surface"
+                  size="sm"
+                  disabled={!webhookUrl.trim()}
+                  phase={testState.key === 'draft' ? testState.phase : 'idle'}
+                  idleLabel="Send test"
+                  loadingLabel="Sending…"
+                  successLabel="Sent"
+                  errorLabel="Failed"
+                  icon={<Send className="h-3 w-3" aria-hidden="true" />}
                   onClick={() =>
                     void handleTestWebhook('draft', {
                       channelType,
@@ -587,18 +622,14 @@ export function SettingsPage() {
                       name: channelName.trim() || 'Test webhook',
                     })
                   }
-                  className="jar-button bg-surface px-3.5 py-1.5 text-xs text-ink disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  {testingKey === 'draft' ? 'Sending...' : 'Send test'}
-                </button>
+                />
               </div>
             </form>
           </section>
 
           {/* Danger zone */}
-          <section className="rounded-xl border-[1.5px] border-down bg-down-tint/40 p-6">
-            <h2 className="text-lg font-bold text-down">Danger zone</h2>
+          <section className="rounded-[6px] border border-down/35 bg-down-tint/50 p-5 sm:p-6">
+            <h2 className="text-base font-semibold text-down-ink">Danger zone</h2>
             <p className="mt-1 text-sm text-ink-muted">
               Permanently delete your account, status page, monitors, check history, rollups,
               incidents, and alert channels. This cannot be undone.
@@ -607,7 +638,7 @@ export function SettingsPage() {
             {deleteError && (
               <div
                 role="alert"
-                className="mt-3 rounded-lg border-[1.5px] border-down bg-surface px-3 py-2 text-sm text-down"
+                className="mt-3 rounded-[5px] border border-down/40 bg-surface px-3 py-2 text-xs text-down-ink"
               >
                 {deleteError}
               </div>
@@ -618,7 +649,7 @@ export function SettingsPage() {
               className="mt-4 flex flex-wrap items-end gap-3"
             >
               <div>
-                <label htmlFor="delete-confirm" className="block text-xs font-semibold text-ink">
+                <label htmlFor="delete-confirm" className="block text-xs font-medium text-ink">
                   Type <code className="font-mono">DELETE</code> to confirm
                 </label>
                 <input
@@ -627,16 +658,18 @@ export function SettingsPage() {
                   value={deleteConfirm}
                   onChange={(e) => setDeleteConfirm(e.target.value)}
                   placeholder="DELETE"
-                  className="mt-1 w-48 rounded-lg border-[1.5px] border-down bg-surface px-3 py-2 font-mono text-sm focus:outline-none"
+                  className="mt-1 w-44 rounded-[5px] border border-down/50 bg-surface px-3 py-2 font-mono text-sm text-ink focus:border-down focus:outline-none"
                 />
               </div>
-              <button
+              <MorphButton
                 type="submit"
-                disabled={deleteConfirm !== 'DELETE' || deletingAccount}
-                className="jar-button bg-down px-4 py-2 text-sm text-surface disabled:opacity-50"
-              >
-                {deletingAccount ? 'Deleting...' : 'Delete account'}
-              </button>
+                disabled={deleteConfirm !== 'DELETE'}
+                phase={deletePhase}
+                idleLabel="Delete account"
+                loadingLabel="Deleting…"
+                successLabel="Deleted"
+                className="border-down bg-down text-surface hover:border-down-ink hover:bg-down-ink"
+              />
             </form>
           </section>
         </div>

@@ -29,34 +29,34 @@ const SPECS = [
 
 export function LandingPage() {
   return (
-    <div className="min-h-screen bg-canvas text-ink">
-      <header className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
-        <Link to="/" className="flex items-center gap-2.5 font-bold tracking-tight">
-          <BrandMark className="h-8 w-8" />
-          <span className="text-lg">PingJar</span>
+    <div className="min-h-screen w-full overflow-x-clip bg-canvas text-ink">
+      <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5">
+        <Link to="/" className="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+          <BrandMark className="h-7 w-7" />
+          <span className="text-[16px]">PingJar</span>
         </Link>
-        <nav className="flex items-center gap-3" aria-label="Primary">
+        <nav className="flex shrink-0 items-center gap-3" aria-label="Primary">
           <a
             href="https://github.com/ParsaHosseinpour/PingJar"
             target="_blank"
             rel="noreferrer"
-            className="hidden rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:text-ink sm:inline-flex"
+            className="hidden rounded-[5px] px-2.5 py-1.5 text-sm font-medium text-ink-muted transition-colors hover:text-ink sm:inline-flex"
           >
             GitHub
           </a>
-          <Link to="/login" className="jar-button bg-surface px-4 py-1.5 text-sm text-ink">
+          <Link to="/login" className="jar-btn jar-btn-surface whitespace-nowrap px-3.5 py-1.5 text-xs sm:text-sm">
             Sign in
           </Link>
         </nav>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 pb-20 pt-8 sm:pt-14">
-        <section className="grid items-center gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
-          <div>
-            <h1 className="text-[2.25rem] font-bold leading-[1.06] tracking-[-0.025em] sm:text-5xl">
+      <main className="mx-auto w-full max-w-5xl px-4 pb-16 pt-8 sm:px-6 sm:pb-20 sm:pt-14">
+        <section className="grid w-full min-w-0 items-center gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-12">
+          <div className="min-w-0">
+            <h1 className="text-[2rem] font-semibold leading-[1.08] tracking-[-0.03em] text-ink sm:text-[3rem]">
               Know when your app goes down. Pay $0.
             </h1>
-            <p className="mt-4 max-w-md text-base leading-relaxed text-ink-muted sm:text-lg">
+            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-muted sm:text-base">
               Simple HTTP checks, incident logs, webhook alerts, and a shareable status page.
               Runs free on Vercel and Supabase.
             </p>
@@ -64,44 +64,47 @@ export function LandingPage() {
             <div className="mt-7 flex flex-row flex-wrap items-center gap-4">
               <Link
                 to="/login"
-                className="jar-button whitespace-nowrap bg-ink px-4.5 py-2.5 text-sm text-surface"
+                className="jar-btn jar-btn-primary whitespace-nowrap px-4 py-2 text-sm"
               >
                 Get started
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
               <Link
                 to="/status/demo"
-                className="whitespace-nowrap py-2 text-sm font-medium text-ink underline decoration-ink/35 underline-offset-4 transition hover:decoration-ink"
+                className="whitespace-nowrap py-1.5 text-sm font-medium text-ink underline decoration-line underline-offset-4 transition-colors hover:decoration-ink"
               >
                 Preview status
               </Link>
             </div>
           </div>
 
-          <aside className="jar-card p-5" aria-label="Sample status card">
-            <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
-              <div className="min-w-0">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-                  Sample
+          <aside className="jar-card w-full min-w-0 p-4 sm:p-5" aria-label="Sample status card">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                  Sample telemetry
                 </p>
-                <p className="mt-0.5 truncate text-base font-bold">my-app.example/api/health</p>
+                <p className="mt-0.5 truncate font-mono text-[13px] font-semibold text-ink sm:text-sm">
+                  my-app.example/api/health
+                </p>
               </div>
               <StatusPill status="up" />
             </div>
 
-            <div className="mt-4 flex items-end justify-between font-mono text-xs">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] sm:text-xs">
               <span className="text-ink-muted">Last 30 days</span>
-              <span className="font-semibold text-up tabular-nums">99.64% uptime</span>
+              <span className="font-semibold text-ink tabular-nums">99.64% uptime</span>
             </div>
+
             <div
-              className="mt-2 grid grid-cols-30 gap-1"
+              className="mt-2 flex w-full min-w-0 items-stretch gap-[2px] sm:gap-[3px]"
               role="img"
               aria-label="Sample 30-day uptime bar showing 28 operational days, 1 degraded day, and 1 outage day"
             >
               {SAMPLE_BARS.map((state, index) => (
                 <span
                   key={index}
-                  className={`h-7 rounded-[3px] border border-ink/20 ${
+                  className={`h-7 min-w-0 flex-1 rounded-[2px] sm:h-8 ${
                     state === 'up'
                       ? 'bg-up'
                       : state === 'degraded'
@@ -112,18 +115,18 @@ export function LandingPage() {
               ))}
             </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 font-mono text-xs">
-              <div>
-                <p className="text-ink-muted">Latency</p>
-                <p className="mt-0.5 font-semibold text-ink tabular-nums">142 ms</p>
+            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-line pt-3 font-mono text-[11px] sm:text-xs">
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-ink-subtle">Latency</p>
+                <p className="mt-0.5 truncate font-medium text-ink tabular-nums">142 ms</p>
               </div>
-              <div>
-                <p className="text-ink-muted">Expect</p>
-                <p className="mt-0.5 font-semibold text-ink tabular-nums">HTTP 200</p>
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-ink-subtle">Expect</p>
+                <p className="mt-0.5 truncate font-medium text-ink tabular-nums">200 OK</p>
               </div>
-              <div>
-                <p className="text-ink-muted">Retention</p>
-                <p className="mt-0.5 font-semibold text-ink tabular-nums">14d / 1y</p>
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-wider text-ink-subtle">Retention</p>
+                <p className="mt-0.5 truncate font-medium text-ink tabular-nums">14d / 1y</p>
               </div>
             </div>
           </aside>
@@ -131,23 +134,23 @@ export function LandingPage() {
 
         <section
           aria-label="How PingJar works"
-          className="mt-16 border-t-[1.5px] border-ink pt-2 sm:mt-20"
+          className="mt-14 border-t border-ink pt-1 sm:mt-20"
         >
           <dl className="divide-y divide-line">
             {SPECS.map((spec) => (
               <div
                 key={spec.index}
-                className="grid gap-2 py-5 sm:grid-cols-[14rem_1fr] sm:items-baseline sm:gap-8 sm:py-6"
+                className="grid gap-1.5 py-5 sm:grid-cols-[14rem_1fr] sm:items-baseline sm:gap-8 sm:py-6"
               >
-                <dt className="flex items-baseline gap-3">
-                  <span className="font-mono text-xs text-ink-muted tabular-nums">
+                <dt className="flex min-w-0 items-baseline gap-3">
+                  <span className="font-mono text-[11px] text-ink-subtle tabular-nums">
                     {spec.index}
                   </span>
-                  <span className="text-base font-bold tracking-tight text-ink">{spec.title}</span>
+                  <span className="text-[15px] font-semibold tracking-tight text-ink">
+                    {spec.title}
+                  </span>
                 </dt>
-                <dd className="max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-                  {spec.body}
-                </dd>
+                <dd className="max-w-2xl text-sm leading-relaxed text-ink-muted">{spec.body}</dd>
               </div>
             ))}
           </dl>
@@ -155,13 +158,13 @@ export function LandingPage() {
       </main>
 
       <footer className="border-t border-line">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-5 text-xs text-ink-muted">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-ink-subtle sm:px-6">
           <p>PingJar · AGPL-3.0</p>
           <a
             href="https://github.com/ParsaHosseinpour/PingJar"
             target="_blank"
             rel="noreferrer"
-            className="font-mono transition hover:text-ink"
+            className="font-mono transition-colors hover:text-ink"
           >
             Source on GitHub
           </a>

@@ -14,12 +14,18 @@ const PAD_BOTTOM = 24;
 
 export function LatencyChart({ checks }: LatencyChartProps) {
   const ordered = [...checks]
-    .filter((check): check is Pick<MonitorCheckRecord, 'checked_at' | 'latency_ms' | 'is_up'> & { latency_ms: number } => check.latency_ms !== null)
+    .filter(
+      (
+        check,
+      ): check is Pick<MonitorCheckRecord, 'checked_at' | 'latency_ms' | 'is_up'> & {
+        latency_ms: number;
+      } => check.latency_ms !== null,
+    )
     .sort((a, b) => Date.parse(a.checked_at) - Date.parse(b.checked_at));
 
   if (ordered.length === 0) {
     return (
-      <div className="flex h-40 items-center justify-center rounded-lg border border-dashed border-line bg-sunken/40 px-4 text-center text-sm text-ink-muted">
+      <div className="flex h-36 items-center justify-center rounded-[5px] border border-dashed border-line bg-canvas px-4 text-center text-sm text-ink-muted">
         No latency samples yet. Once checks run, raw response times appear here.
       </div>
     );
@@ -47,31 +53,32 @@ export function LatencyChart({ checks }: LatencyChartProps) {
   const midTick = Math.round(chartMax / 2);
 
   return (
-    <div>
-      <div className="mb-3 flex flex-wrap gap-4 font-mono text-xs text-ink-muted tabular-nums">
+    <div className="min-w-0">
+      <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-ink-muted tabular-nums">
         <span>
-          Min: <strong className="text-ink">{formatLatency(minVal)}</strong>
+          Min: <strong className="font-medium text-ink">{formatLatency(minVal)}</strong>
         </span>
         <span>
-          Avg: <strong className="text-ink">{formatLatency(avgVal)}</strong>
+          Avg: <strong className="font-medium text-ink">{formatLatency(avgVal)}</strong>
         </span>
         <span>
-          Max: <strong className="text-ink">{formatLatency(maxVal)}</strong>
+          Max: <strong className="font-medium text-ink">{formatLatency(maxVal)}</strong>
         </span>
         <span>
-          Samples: <strong className="text-ink">{ordered.length}</strong>
+          Samples: <strong className="font-medium text-ink">{ordered.length}</strong>
         </span>
       </div>
 
       <svg
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-        className="h-auto w-full rounded-lg border border-line bg-canvas/60"
+        className="h-auto w-full rounded-[5px] border border-line bg-canvas"
         role="img"
         aria-label={`Latency chart across ${ordered.length} recent checks. Min ${minVal}ms, average ${avgVal}ms, max ${maxVal}ms.`}
       >
         {[0, 0.5, 1].map((fraction) => {
           const y = PAD_TOP + innerH - fraction * innerH;
-          const label = fraction === 0 ? '0' : fraction === 0.5 ? `${midTick}` : `${Math.round(chartMax)}`;
+          const label =
+            fraction === 0 ? '0' : fraction === 0.5 ? `${midTick}` : `${Math.round(chartMax)}`;
           return (
             <g key={fraction}>
               <line
@@ -79,14 +86,14 @@ export function LatencyChart({ checks }: LatencyChartProps) {
                 y1={y}
                 x2={CHART_WIDTH - PAD_RIGHT}
                 y2={y}
-                stroke="#d6cfc2"
+                stroke="#d8d8d2"
                 strokeDasharray="3 3"
               />
               <text
                 x={PAD_LEFT - 8}
                 y={y + 4}
                 textAnchor="end"
-                fill="#57534e"
+                fill="#6e6e68"
                 fontSize="10"
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -99,8 +106,8 @@ export function LatencyChart({ checks }: LatencyChartProps) {
         {points.length > 1 && (
           <polyline
             fill="none"
-            stroke="#1c1b18"
-            strokeWidth="2"
+            stroke="#141413"
+            strokeWidth="1.75"
             strokeLinejoin="round"
             strokeLinecap="round"
             points={polyline}
@@ -112,9 +119,9 @@ export function LatencyChart({ checks }: LatencyChartProps) {
             key={`${point.checked_at}-${index}`}
             cx={point.x}
             cy={point.y}
-            r="3"
-            fill={point.is_up ? '#15803d' : '#b91c1c'}
-            stroke="#fffdf9"
+            r="2.75"
+            fill={point.is_up ? '#16a34a' : '#dc2626'}
+            stroke="#ffffff"
             strokeWidth="1"
           >
             <title>
@@ -127,7 +134,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
         <text
           x={PAD_LEFT}
           y={CHART_HEIGHT - 6}
-          fill="#57534e"
+          fill="#6e6e68"
           fontSize="10"
           fontFamily="JetBrains Mono, monospace"
         >
@@ -137,7 +144,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
           x={CHART_WIDTH - PAD_RIGHT}
           y={CHART_HEIGHT - 6}
           textAnchor="end"
-          fill="#57534e"
+          fill="#6e6e68"
           fontSize="10"
           fontFamily="JetBrains Mono, monospace"
         >
