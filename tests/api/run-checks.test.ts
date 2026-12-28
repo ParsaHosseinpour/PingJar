@@ -111,6 +111,17 @@ describe('runDueChecks', () => {
           is_enabled: true,
         },
       ]),
+      listPushSubscriptions: vi.fn(async () => [
+        {
+          id: 'sub-1',
+          user_id: 'u1',
+          endpoint: 'https://fcm.googleapis.com/fcm/send/1',
+          p256dh: 'p256dh-placeholder-value',
+          auth: 'auth-placeholder',
+          device_label: 'Phone',
+        },
+      ]),
+      deletePushSubscriptionsByIds: vi.fn(async () => {}),
     };
 
     const requestFn = vi.fn(async (url: string) => ({
@@ -130,10 +141,18 @@ describe('runDueChecks', () => {
       error: null,
     }));
 
+    const deliverPushFn = vi.fn(async () => ({
+      sent: 1,
+      failed: 0,
+      pruned: 0,
+      prunedIds: [] as string[],
+    }));
+
     const summary = await runDueChecks({
       store,
       requestFn,
       deliverAlertFn,
+      deliverPushFn,
       now: () => new Date('2026-12-28T02:00:00.000Z'),
       sleep: async () => {},
       retryDelayMs: 0,
@@ -149,7 +168,11 @@ describe('runDueChecks', () => {
       incidentsResolved: 1,
       alertsSent: 2,
       alertsFailed: 0,
+      pushSent: 2,
+      pushFailed: 0,
+      pushPruned: 0,
     });
+    expect(deliverPushFn).toHaveBeenCalledTimes(2);
     expect(requestFn).toHaveBeenCalledWith(
       'https://docs.example.com/',
       expect.objectContaining({
@@ -202,6 +225,16 @@ describe('runDueChecks', () => {
       resolveIncident: vi.fn(async () => {}),
       updateIncidentAlertStatus: vi.fn(async () => {}),
       listEnabledAlertChannels: vi.fn(async () => []),
+      listPushSubscriptions: vi.fn(async () => [
+        {
+          id: 'sub-1',
+          user_id: 'u1',
+          endpoint: 'https://fcm.googleapis.com/fcm/send/1',
+          p256dh: 'p256dh-placeholder-value',
+          auth: 'auth-placeholder',
+          device_label: 'Phone',
+        },
+      ]),
     };
 
     const requestFn = vi.fn(async (url: string) => ({
@@ -215,18 +248,22 @@ describe('runDueChecks', () => {
     }));
 
     const deliverAlertFn = vi.fn();
+    const deliverPushFn = vi.fn();
 
     const summary = await runDueChecks({
       store,
       requestFn,
       deliverAlertFn,
+      deliverPushFn,
       now: () => new Date('2026-12-28T02:00:00.000Z'),
       sleep: async () => {},
       retryDelayMs: 0,
     });
 
     expect(summary.incidentsOpened).toBe(0);
+    expect(summary.pushSent).toBe(0);
     expect(deliverAlertFn).not.toHaveBeenCalled();
+    expect(deliverPushFn).not.toHaveBeenCalled();
     expect(store.openIncident).not.toHaveBeenCalled();
     expect(store.updateMonitorResult).toHaveBeenCalledWith(
       'm-first-fail',

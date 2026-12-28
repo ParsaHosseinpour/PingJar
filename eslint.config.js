@@ -9,6 +9,7 @@ export default tseslint.config(
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['src/**/*.{ts,tsx}', 'vite.config.ts', 'vitest.config.ts'],
+    ignores: ['src/sw.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.browser,
@@ -20,6 +21,14 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+    },
+  },
+  {
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+    files: ['src/sw.ts'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: globals.serviceworker,
     },
   },
   {

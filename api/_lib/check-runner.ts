@@ -5,6 +5,13 @@ import {
   type AlertDeliveryResult,
   type AlertPayloadInput,
 } from './alerts.js';
+import {
+  buildMonitorPushPayload,
+  sendPushBatch,
+  type PushDeliverySummary,
+  type PushMonitorInput,
+  type PushSubscriptionRecord,
+} from './push.js';
 import { safeRequest, SsrfError, type SafeRequestOptions, type SafeResponse } from './ssrf.js';
 import {
   computeStateTransition,
@@ -92,6 +99,8 @@ export interface CheckRunnerStore {
   resolveIncident(incidentId: number, resolvedAtIso: string): Promise<void>;
   updateIncidentAlertStatus(incidentId: number, status: 'none' | 'sent' | 'failed'): Promise<void>;
   listEnabledAlertChannels(userId: string): Promise<AlertChannelRecord[]>;
+  listPushSubscriptions?(userId: string): Promise<PushSubscriptionRecord[]>;
+  deletePushSubscriptionsByIds?(ids: readonly string[]): Promise<void>;
 }
 
 export interface RunChecksSummary {
@@ -103,8 +112,17 @@ export interface RunChecksSummary {
   incidentsResolved: number;
   alertsSent: number;
   alertsFailed: number;
+  pushSent: number;
+  pushFailed: number;
+  pushPruned: number;
   durationMs: number;
 }
+
+export type DeliverPushFn = (
+  subscriptions: readonly PushSubscriptionRecord[],
+  input: PushMonitorInput,
+  deleteByIds: (ids: readonly string[]) => Promise<void>,
+) => Promise<PushDeliverySummary>;
 
 export interface CheckRunnerDeps {
   store?: CheckRunnerStore;
@@ -113,6 +131,7 @@ export interface CheckRunnerDeps {
     channel: AlertChannelRecord,
     input: AlertPayloadInput,
   ) => Promise<AlertDeliveryResult>;
+  deliverPushFn?: DeliverPushFn;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   concurrency?: number;
@@ -368,8 +387,33 @@ function createSupabaseStore(): CheckRunnerStore {
       }
       return (data ?? []) as AlertChannelRecord[];
     },
+
+    async listPushSubscriptions(userId) {
+      const { data, error } = await client
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth, device_label, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      if (error) {
+        throw new Error(`Failed to list push subscriptions: ${error.message}`);
+      }
+      return (data ?? []) as PushSubscriptionRecord[];
+    },
+
+    async deletePushSubscriptionsByIds(ids) {
+      if (ids.length === 0) return;
+      const { error } = await client.from('push_subscriptions').delete().in('id', [...ids]);
+      if (error) {
+        throw new Error(`Failed to prune expired push subscriptions: ${error.message}`);
+      }
+    },
   };
 }
+
+const defaultDeliverPushFn: DeliverPushFn = (subscriptions, input, deleteByIds) =>
+  sendPushBatch(subscriptions, buildMonitorPushPayload(input), { deleteByIds });
 
 interface SingleExecutionResult {
   skipped: boolean;
@@ -380,6 +424,9 @@ interface SingleExecutionResult {
   incidentResolved: boolean;
   alertsSent: number;
   alertsFailed: number;
+  pushSent: number;
+  pushFailed: number;
+  pushPruned: number;
 }
 
 async function executeAndPersistMonitorCheck(
@@ -391,7 +438,10 @@ async function executeAndPersistMonitorCheck(
       channel: AlertChannelRecord,
       input: AlertPayloadInput,
     ) => Promise<AlertDeliveryResult>;
+    deliverPushFn: DeliverPushFn;
     getChannels: (userId: string) => Promise<AlertChannelRecord[]>;
+    getPushSubscriptions: (userId: string) => Promise<PushSubscriptionRecord[]>;
+    prunePushSubscriptions: (userId: string, ids: readonly string[]) => Promise<void>;
     now: () => Date;
     sleep?: (ms: number) => Promise<void>;
     retryDelayMs: number;
@@ -418,7 +468,16 @@ async function executeAndPersistMonitorCheck(
 
   if (transition.skip) {
     await context.store.releaseLease(monitor.id);
-    return { skipped: true, incidentOpened: false, incidentResolved: false, alertsSent: 0, alertsFailed: 0 };
+    return {
+      skipped: true,
+      incidentOpened: false,
+      incidentResolved: false,
+      alertsSent: 0,
+      alertsFailed: 0,
+      pushSent: 0,
+      pushFailed: 0,
+      pushPruned: 0,
+    };
   }
 
   await context.store.insertCheck(monitor.id, outcome, checkedAtIso);
@@ -438,6 +497,9 @@ async function executeAndPersistMonitorCheck(
   let incidentResolved = false;
   let alertsSent = 0;
   let alertsFailed = 0;
+  let pushSent = 0;
+  let pushFailed = 0;
+  let pushPruned = 0;
 
   let alertIncidentId: number | undefined;
   let alertOpenedAt: string | undefined;
@@ -471,7 +533,14 @@ async function executeAndPersistMonitorCheck(
   }
 
   if (shouldDispatchAlert && transition.alertEvent !== 'none') {
-    const channels = await context.getChannels(monitor.user_id);
+    const [channels, subscriptions] = await Promise.all([
+      context.getChannels(monitor.user_id),
+      context.getPushSubscriptions(monitor.user_id).catch((err) => {
+        console.error('Failed to load push subscriptions:', err instanceof Error ? err.message : err);
+        return [] as PushSubscriptionRecord[];
+      }),
+    ]);
+
     if (channels.length > 0) {
       const alertInput: AlertPayloadInput = {
         event: transition.alertEvent,
@@ -505,13 +574,39 @@ async function executeAndPersistMonitorCheck(
       );
       alertsSent = deliveries.filter((item) => item.ok).length;
       alertsFailed = deliveries.length - alertsSent;
+    }
 
-      if (alertIncidentId !== undefined && alertIncidentId > 0) {
-        await context.store.updateIncidentAlertStatus(
-          alertIncidentId,
-          alertsSent > 0 ? 'sent' : 'failed',
+    if (subscriptions.length > 0) {
+      try {
+        const pushSummary = await context.deliverPushFn(
+          subscriptions,
+          {
+            event: transition.alertEvent,
+            monitorId: monitor.id,
+            monitorName: monitor.name,
+            statusCode: outcome.statusCode,
+            error: outcome.error,
+            summary: transition.summary,
+          },
+          (ids) => context.prunePushSubscriptions(monitor.user_id, ids),
         );
+        pushSent = pushSummary.sent;
+        pushFailed = pushSummary.failed;
+        pushPruned = pushSummary.pruned;
+      } catch (err) {
+        console.error('Push alert dispatch failed:', err instanceof Error ? err.message : err);
       }
+    }
+
+    if (
+      alertIncidentId !== undefined &&
+      alertIncidentId > 0 &&
+      (channels.length > 0 || subscriptions.length > 0)
+    ) {
+      await context.store.updateIncidentAlertStatus(
+        alertIncidentId,
+        alertsSent + pushSent > 0 ? 'sent' : 'failed',
+      );
     }
   }
 
@@ -524,12 +619,15 @@ async function executeAndPersistMonitorCheck(
     incidentResolved,
     alertsSent,
     alertsFailed,
+    pushSent,
+    pushFailed,
+    pushPruned,
   };
 }
 
 /**
  * Claims due monitors with a short lease, executes checks with 1 retry and bounded concurrency,
- * applies incident state transitions, and dispatches SSRF-guarded webhook alerts.
+ * applies incident state transitions, and dispatches SSRF-guarded webhook & Web Push alerts.
  */
 export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunChecksSummary> {
   const now = deps.now ?? (() => new Date());
@@ -538,6 +636,7 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
   const requestFn = deps.requestFn ?? ((url, opts) => safeRequest(url, opts));
   const deliverAlertFn =
     deps.deliverAlertFn ?? ((channel, input) => deliverAlert(channel, input, requestFn));
+  const deliverPushFn = deps.deliverPushFn ?? defaultDeliverPushFn;
 
   const concurrency = deps.concurrency ?? DEFAULT_CONCURRENCY;
   const dueIntervalMs = deps.dueIntervalMs ?? DEFAULT_DUE_INTERVAL_MS;
@@ -552,6 +651,7 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
 
   const candidates = await store.listDueMonitors(dueCutoffIso, batchLimit);
   const channelCache = new Map<string, AlertChannelRecord[]>();
+  const pushCache = new Map<string, PushSubscriptionRecord[]>();
 
   const summary: RunChecksSummary = {
     checked: 0,
@@ -562,6 +662,9 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
     incidentsResolved: 0,
     alertsSent: 0,
     alertsFailed: 0,
+    pushSent: 0,
+    pushFailed: 0,
+    pushPruned: 0,
     durationMs: 0,
   };
 
@@ -571,6 +674,30 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
     const rows = await store.listEnabledAlertChannels(userId);
     channelCache.set(userId, rows);
     return rows;
+  }
+
+  async function getPushSubscriptions(userId: string): Promise<PushSubscriptionRecord[]> {
+    if (!store.listPushSubscriptions) return [];
+    const cached = pushCache.get(userId);
+    if (cached) return cached;
+    const rows = await store.listPushSubscriptions(userId);
+    pushCache.set(userId, rows);
+    return rows;
+  }
+
+  async function prunePushSubscriptions(userId: string, ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const cached = pushCache.get(userId);
+    if (cached) {
+      pushCache.set(
+        userId,
+        cached.filter((sub) => !idSet.has(sub.id)),
+      );
+    }
+    if (store.deletePushSubscriptionsByIds) {
+      await store.deletePushSubscriptionsByIds(ids);
+    }
   }
 
   await mapWithConcurrency(candidates, concurrency, async (monitor) => {
@@ -595,7 +722,10 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
         store,
         requestFn,
         deliverAlertFn,
+        deliverPushFn,
         getChannels,
+        getPushSubscriptions,
+        prunePushSubscriptions,
         now,
         sleep: deps.sleep,
         retryDelayMs,
@@ -611,6 +741,9 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
       if (result.incidentResolved) summary.incidentsResolved += 1;
       summary.alertsSent += result.alertsSent;
       summary.alertsFailed += result.alertsFailed;
+      summary.pushSent += result.pushSent;
+      summary.pushFailed += result.pushFailed;
+      summary.pushPruned += result.pushPruned;
     } catch (error) {
       await store.releaseLease(monitor.id);
       throw error;
@@ -685,6 +818,7 @@ export async function runSingleMonitorCheck(
   const requestFn = deps.requestFn ?? ((url, opts) => safeRequest(url, opts));
   const deliverAlertFn =
     deps.deliverAlertFn ?? ((channel, input) => deliverAlert(channel, input, requestFn));
+  const deliverPushFn = deps.deliverPushFn ?? defaultDeliverPushFn;
   const retryDelayMs = deps.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
   try {
@@ -692,7 +826,12 @@ export async function runSingleMonitorCheck(
       store,
       requestFn,
       deliverAlertFn,
+      deliverPushFn,
       getChannels: (uid) => store.listEnabledAlertChannels(uid),
+      getPushSubscriptions: (uid) =>
+        store.listPushSubscriptions ? store.listPushSubscriptions(uid) : Promise.resolve([]),
+      prunePushSubscriptions: (_uid, ids) =>
+        store.deletePushSubscriptionsByIds ? store.deletePushSubscriptionsByIds(ids) : Promise.resolve(),
       now,
       sleep: deps.sleep,
       retryDelayMs,

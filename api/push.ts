@@ -1,0 +1,238 @@
+import { z } from 'zod';
+import { readJsonBody, requireAuthenticatedUser, type GetUserFn } from './_lib/auth.js';
+import {
+  buildTestPushPayload,
+  createSupabasePushStore,
+  getVapidConfig,
+  pushSubscriptionSchema,
+  sendPushBatch,
+  validatePushEndpoint,
+  type PushStore,
+  type SendNotificationFn,
+  type VapidConfig,
+} from './_lib/push.js';
+import { SsrfError, type SsrfDeps } from './_lib/ssrf.js';
+
+const TEST_COOLDOWN_MS = 15 * 1000;
+const recentTestByUser = new Map<string, number>();
+
+const subscribeBodySchema = z.object({
+  action: z.literal('subscribe'),
+  subscription: pushSubscriptionSchema.omit({ deviceLabel: true }),
+  deviceLabel: z
+    .string()
+    .trim()
+    .max(80, 'Device label must be 80 characters or fewer.')
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : null)),
+});
+
+const testBodySchema = z.object({
+  action: z.literal('test'),
+});
+
+const deleteBodySchema = z.object({
+  endpoint: z.string().trim().min(1, 'Push endpoint is required.').max(2048),
+});
+
+export interface PushHandlerDeps {
+  getUser?: GetUserFn;
+  store?: PushStore;
+  vapidConfig?: VapidConfig | null;
+  sendNotification?: SendNotificationFn;
+  ssrfDeps?: SsrfDeps;
+  now?: () => number;
+}
+
+export async function handlePushPost(
+  request: Request,
+  deps: PushHandlerDeps = {},
+): Promise<Response> {
+  const auth = await requireAuthenticatedUser(request, deps.getUser);
+  if (!auth.ok) return auth.response;
+
+  const rawBody = await readJsonBody(request);
+  if (!rawBody || typeof rawBody !== 'object') {
+    return Response.json(
+      { ok: false, error: 'Invalid request body.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const action = (rawBody as { action?: unknown }).action;
+  if (action !== 'subscribe' && action !== 'test') {
+    return Response.json(
+      { ok: false, error: 'Invalid push action. Expected "subscribe" or "test".' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const vapidConfig = deps.vapidConfig === undefined ? getVapidConfig() : deps.vapidConfig;
+  if (!vapidConfig) {
+    return Response.json(
+      { ok: false, error: 'Push notifications are not configured on this server.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const store = deps.store ?? createSupabasePushStore();
+
+  if (action === 'subscribe') {
+    const parsed = subscribeBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return Response.json(
+        { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid push subscription.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    let safeEndpoint: string;
+    try {
+      safeEndpoint = await validatePushEndpoint(
+        parsed.data.subscription.endpoint,
+        deps.ssrfDeps,
+      );
+    } catch (err) {
+      const message =
+        err instanceof SsrfError ? err.message : 'Push endpoint URL is not allowed.';
+      return Response.json(
+        { ok: false, error: message },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    try {
+      const saved = await store.upsertSubscription({
+        user_id: auth.user.id,
+        endpoint: safeEndpoint,
+        p256dh: parsed.data.subscription.keys.p256dh,
+        auth: parsed.data.subscription.keys.auth,
+        device_label: parsed.data.deviceLabel,
+      });
+
+      return Response.json(
+        { ok: true, id: saved.id },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } },
+      );
+    } catch (err) {
+      console.error('POST /api/push subscribe failed:', err instanceof Error ? err.message : err);
+      return Response.json(
+        { ok: false, error: 'Could not save push subscription.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+  }
+
+  const parsedTest = testBodySchema.safeParse(rawBody);
+  if (!parsedTest.success) {
+    return Response.json(
+      { ok: false, error: 'Invalid test push payload.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const nowMs = (deps.now ?? (() => Date.now()))();
+  const lastTestMs = recentTestByUser.get(auth.user.id);
+  if (lastTestMs !== undefined && nowMs - lastTestMs < TEST_COOLDOWN_MS) {
+    const retryAfterSec = Math.max(1, Math.ceil((TEST_COOLDOWN_MS - (nowMs - lastTestMs)) / 1000));
+    return Response.json(
+      { ok: false, error: `Wait ${retryAfterSec}s before sending another test notification.` },
+      {
+        status: 429,
+        headers: {
+          'Cache-Control': 'no-store',
+          'Retry-After': String(retryAfterSec),
+        },
+      },
+    );
+  }
+
+  try {
+    const subscriptions = await store.listSubscriptionsForUser(auth.user.id);
+    if (subscriptions.length === 0) {
+      return Response.json(
+        { ok: false, error: 'Enable push notifications on at least one device first.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    recentTestByUser.set(auth.user.id, nowMs);
+    const result = await sendPushBatch(subscriptions, buildTestPushPayload(), {
+      vapidConfig,
+      sendNotification: deps.sendNotification,
+      deleteByIds: (ids) => store.deleteSubscriptionsByIds(ids),
+    });
+
+    if (result.sent === 0) {
+      return Response.json(
+        {
+          ok: false,
+          sent: result.sent,
+          failed: result.failed,
+          pruned: result.pruned,
+          error:
+            result.pruned > 0
+              ? 'Your saved push subscription expired. Disable and re-enable notifications.'
+              : 'Could not deliver the test push notification.',
+        },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    return Response.json(
+      {
+        ok: true,
+        sent: result.sent,
+        failed: result.failed,
+        pruned: result.pruned,
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    console.error('POST /api/push test failed:', err instanceof Error ? err.message : err);
+    return Response.json(
+      { ok: false, error: 'Could not send test push notification.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
+
+export async function handlePushDelete(
+  request: Request,
+  deps: PushHandlerDeps = {},
+): Promise<Response> {
+  const auth = await requireAuthenticatedUser(request, deps.getUser);
+  if (!auth.ok) return auth.response;
+
+  const rawBody = await readJsonBody(request);
+  const parsed = deleteBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return Response.json(
+      { ok: false, error: parsed.error.issues[0]?.message ?? 'Push endpoint is required.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const store = deps.store ?? createSupabasePushStore();
+  try {
+    await store.deleteSubscriptionForUser(auth.user.id, parsed.data.endpoint);
+    return Response.json(
+      { ok: true },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (err) {
+    console.error('DELETE /api/push failed:', err instanceof Error ? err.message : err);
+    return Response.json(
+      { ok: false, error: 'Could not remove push subscription.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  return handlePushPost(request);
+}
+
+export async function DELETE(request: Request): Promise<Response> {
+  return handlePushDelete(request);
+}

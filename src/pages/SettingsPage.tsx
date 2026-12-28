@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Check, Copy, Download, ExternalLink, Pencil, Plus, Send, Smartphone, X } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Send,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
@@ -8,6 +20,7 @@ import { SettingsSkeleton } from '../components/Skeleton';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { useAuth } from '../hooks/useAuth';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
+import { usePushNotifications } from '../hooks/usePushNotifications';
 import { supabase } from '../lib/supabase';
 import type { AlertChannelRecord, AlertChannelType, StatusPageRecord } from '../lib/types';
 import { maskWebhookUrl } from '../lib/uptime';
@@ -22,7 +35,14 @@ const CHANNEL_TYPE_LABELS: Record<AlertChannelType, string> = {
 export function SettingsPage() {
   const { user, session, signOut } = useAuth();
   const { canInstall, isInstalled, promptInstall, dismiss: dismissInstall } = useInstallPrompt();
+  const push = usePushNotifications(session?.access_token);
   const navigate = useNavigate();
+
+  // Push notifications feedback
+  const [pushEnablePhase, setPushEnablePhase] = useState<MorphPhase>('idle');
+  const [pushTestPhase, setPushTestPhase] = useState<MorphPhase>('idle');
+  const [pushDisableBusy, setPushDisableBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Status page state
   const [slug, setSlug] = useState('');
@@ -699,6 +719,125 @@ export function SettingsPage() {
                 />
               </div>
             </form>
+          </section>
+
+          {/* Phone push alerts */}
+          <section className="jar-card min-w-0 p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-ink">Phone push alerts</h2>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  Native browser notifications on confirmed outages and recovery. No extra apps or
+                  webhooks required.
+                </p>
+              </div>
+              {push.status === 'enabled' && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-line bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-up-ink">
+                  <span className="h-1.5 w-1.5 rounded-full bg-up" aria-hidden="true" />
+                  Active on this device
+                </span>
+              )}
+            </div>
+
+            {(pushMessage || push.error) && (
+              <div
+                role={pushMessage?.kind === 'err' || push.error ? 'alert' : 'status'}
+                className={`mt-4 rounded-[5px] border px-3 py-2 text-xs ${
+                  pushMessage?.kind === 'err' || push.error
+                    ? 'border-down/40 bg-down-tint text-down-ink'
+                    : 'border-line bg-sunken text-ink'
+                }`}
+              >
+                {pushMessage?.text ?? push.error}
+              </div>
+            )}
+
+            <div className="mt-4">
+              {push.status === 'unsupported' ? (
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  This browser does not support Web Push notifications here. On iPhone or iPad,
+                  install PingJar to your Home Screen first (Share → Add to Home Screen), then open
+                  it from there to enable alerts.
+                </p>
+              ) : push.status === 'unconfigured' ? (
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  Push notifications aren&apos;t connected on this deployment yet.
+                </p>
+              ) : push.status === 'denied' ? (
+                <div className="flex items-start gap-2.5 text-xs leading-relaxed text-ink-muted">
+                  <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
+                  <p>
+                    Notifications are blocked for PingJar. Re-enable notifications in your browser
+                    or device site settings, then reload this page.
+                  </p>
+                </div>
+              ) : push.status === 'loading' ? (
+                <p className="font-mono text-xs text-ink-subtle">Checking device status…</p>
+              ) : push.status === 'enabled' ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <MorphButton
+                    type="button"
+                    variant="surface"
+                    size="sm"
+                    phase={pushTestPhase}
+                    idleLabel="Send test"
+                    loadingLabel="Sending…"
+                    successLabel="Sent"
+                    errorLabel="Retry test"
+                    icon={<Send className="h-3 w-3" aria-hidden="true" />}
+                    onClick={() => {
+                      setPushTestPhase('loading');
+                      setPushMessage(null);
+                      void push.sendTest().then((res) => {
+                        setPushTestPhase(res.ok ? 'success' : 'error');
+                        setPushMessage({ kind: res.ok ? 'ok' : 'err', text: res.message });
+                      });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={pushDisableBusy}
+                    onClick={() => {
+                      setPushDisableBusy(true);
+                      setPushMessage(null);
+                      void push.disable().then((res) => {
+                        setPushDisableBusy(false);
+                        setPushEnablePhase('idle');
+                        setPushTestPhase('idle');
+                        if (res.message) {
+                          setPushMessage({ kind: res.ok ? 'ok' : 'err', text: res.message });
+                        }
+                      });
+                    }}
+                    className="jar-btn jar-btn-surface px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    Disable
+                  </button>
+                </div>
+              ) : (
+                <MorphButton
+                  type="button"
+                  size="sm"
+                  phase={pushEnablePhase}
+                  idleLabel="Enable push notifications"
+                  loadingLabel="Enabling…"
+                  successLabel="Enabled"
+                  errorLabel="Try again"
+                  icon={<Bell className="h-3.5 w-3.5" aria-hidden="true" />}
+                  onClick={() => {
+                    setPushEnablePhase('loading');
+                    setPushMessage(null);
+                    void push.enable().then((res) => {
+                      setPushEnablePhase(res.ok ? 'success' : 'error');
+                      if (res.message) {
+                        setPushMessage({ kind: res.ok ? 'ok' : 'err', text: res.message });
+                      }
+                    });
+                  }}
+                />
+              )}
+            </div>
           </section>
 
           {/* Install app (hidden once installed in standalone mode) */}
