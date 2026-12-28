@@ -73,6 +73,7 @@ export function useInstallPrompt() {
 
   return {
     canInstall: !installed && !dismissed && deferredEvent !== null,
+    isInstalled: installed,
     promptInstall,
     dismiss,
   };

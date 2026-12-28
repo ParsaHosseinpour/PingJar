@@ -24,6 +24,8 @@ function makeStore(overrides: Partial<PublicStatusStore> = {}): PublicStatusStor
     last_latency_ms: 142,
     last_checked_at: '2026-12-28T11:58:00.000Z',
     last_error: 'internal db hiccup',
+    expected_keyword: 'PRIVATE_HEALTH_TOKEN',
+    ssl_expires_at: '2027-01-05T00:00:00.000Z',
   } as RawPublicMonitorRow;
 
   const hiddenHostPublicMonitor = {
@@ -154,6 +156,9 @@ describe('GET /api/status', () => {
       'secret-uuid-monitor-3',
       '/internal?token',
       'private-worker.acme.example',
+      'PRIVATE_HEALTH_TOKEN',
+      'ssl_expires_at',
+      '2027-01-05T00:00:00.000Z',
     ]) {
       expect(rawText).not.toContain(forbidden);
     }
@@ -183,6 +188,39 @@ describe('GET /api/status', () => {
 
     expect(dto.incidents).toHaveLength(1);
     expect(dto.incidents[0]?.monitorName).toBe('Hidden Host Worker');
+  });
+
+  it('reports degraded overallStatus when a public monitor has 1 failed check and none are down', () => {
+    const dto = buildPublicStatusDto(
+      { user_id: 'u1', slug: 'acme', title: 'Acme', description: '', is_enabled: true },
+      [
+        {
+          id: 'm1',
+          name: 'API',
+          url: 'https://api.acme.example/',
+          is_public: true,
+          show_url_publicly: false,
+          current_status: 'degraded',
+          last_latency_ms: 150,
+          last_checked_at: '2026-12-28T11:58:00.000Z',
+        },
+        {
+          id: 'm2',
+          name: 'Web',
+          url: 'https://acme.example/',
+          is_public: true,
+          show_url_publicly: false,
+          current_status: 'up',
+          last_latency_ms: 80,
+          last_checked_at: '2026-12-28T11:58:00.000Z',
+        },
+      ],
+      [],
+      [],
+      [],
+      NOW,
+    );
+    expect(dto?.overallStatus).toBe('degraded');
   });
 
   it('returns 404 with noindex header when slug is disabled, missing, or invalid', async () => {

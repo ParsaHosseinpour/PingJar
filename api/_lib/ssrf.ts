@@ -2,6 +2,7 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import type tls from 'node:tls';
 
 export type SsrfErrorCode =
   | 'INVALID_URL'
@@ -50,6 +51,7 @@ export interface SafeResponse {
   body: string;
   redirectCount: number;
   latencyMs: number;
+  sslExpiresAt?: string | null;
 }
 
 export interface SocketRequestOptions {
@@ -72,6 +74,7 @@ export interface RawSocketResponse {
   statusCode: number;
   headers: http.IncomingHttpHeaders;
   body: string;
+  sslExpiresAt?: string | null;
 }
 
 export interface SsrfDeps {
@@ -436,6 +439,24 @@ export function createPinnedLookup(pinned: DnsAddress) {
   };
 }
 
+function extractSslExpiresAt(
+  res: http.IncomingMessage,
+  protocol: 'http:' | 'https:',
+): string | null {
+  if (protocol !== 'https:') return null;
+  try {
+    const socket = res.socket as tls.TLSSocket | null;
+    if (!socket || typeof socket.getPeerCertificate !== 'function') return null;
+    const cert = socket.getPeerCertificate();
+    if (!cert || !cert.valid_to) return null;
+    const parsedMs = Date.parse(cert.valid_to);
+    if (!Number.isFinite(parsedMs)) return null;
+    return new Date(parsedMs).toISOString();
+  } catch {
+    return null;
+  }
+}
+
 function defaultSendSocketRequest(options: SocketRequestOptions): Promise<RawSocketResponse> {
   return new Promise<RawSocketResponse>((resolve, reject) => {
     let settled = false;
@@ -478,11 +499,14 @@ function defaultSendSocketRequest(options: SocketRequestOptions): Promise<RawSoc
 
     const req = transport.request(requestOptions, (res) => {
       const statusCode = res.statusCode ?? 0;
+      const sslExpiresAt = extractSslExpiresAt(res, options.protocol);
+      const isRedirectWithLocation =
+        REDIRECT_STATUS_CODES.has(statusCode) && Boolean(res.headers.location);
 
-      if (options.drainBody) {
+      if (options.drainBody || isRedirectWithLocation) {
         // Immediately discard the response body once headers arrive to avoid egress/memory abuse.
         res.destroy();
-        finishResolve({ statusCode, headers: res.headers, body: '' });
+        finishResolve({ statusCode, headers: res.headers, body: '', sslExpiresAt });
         return;
       }
 
@@ -507,6 +531,7 @@ function defaultSendSocketRequest(options: SocketRequestOptions): Promise<RawSoc
           statusCode,
           headers: res.headers,
           body: Buffer.concat(chunks).toString('utf8'),
+          sslExpiresAt,
         });
       });
 
@@ -515,6 +540,7 @@ function defaultSendSocketRequest(options: SocketRequestOptions): Promise<RawSoc
           statusCode,
           headers: res.headers,
           body: Buffer.concat(chunks).toString('utf8'),
+          sslExpiresAt,
         });
       });
 
@@ -663,6 +689,7 @@ export async function safeRequest(
       body: rawResponse.body,
       redirectCount,
       latencyMs: Math.max(0, Math.round(now() - startTime)),
+      sslExpiresAt: rawResponse.sslExpiresAt ?? null,
     };
   }
 }

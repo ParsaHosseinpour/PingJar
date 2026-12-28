@@ -1,4 +1,4 @@
-export type MonitorStatus = 'unknown' | 'up' | 'down' | 'paused';
+export type MonitorStatus = 'unknown' | 'up' | 'degraded' | 'down' | 'paused';
 export type AlertChannelType = 'discord' | 'slack' | 'webhook';
 
 export interface StatusPageRecord {
@@ -16,11 +16,14 @@ export interface MonitorRecord {
   name: string;
   url: string;
   expected_status: number;
+  expected_keyword: string | null;
   timeout_ms: number;
   is_paused: boolean;
   is_public: boolean;
   show_url_publicly: boolean;
   current_status: MonitorStatus;
+  consecutive_failures: number;
+  ssl_expires_at: string | null;
   last_status_code: number | null;
   last_latency_ms: number | null;
   last_error: string | null;

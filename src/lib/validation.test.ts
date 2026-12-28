@@ -41,11 +41,12 @@ describe('normalizeMonitorUrl', () => {
 });
 
 describe('schemas', () => {
-  it('coerces and validates monitor form values including bare domains', () => {
+  it('coerces and validates monitor form values including bare domains and optional keyword', () => {
     const parsed = monitorFormSchema.parse({
       name: '  API  ',
       url: '  example.com/health ',
       expected_status: '204',
+      expected_keyword: '   ',
       timeout_ms: '8000',
       is_public: true,
       show_url_publicly: false,
@@ -54,20 +55,46 @@ describe('schemas', () => {
     expect(parsed.name).toBe('API');
     expect(parsed.url).toBe('https://example.com/health');
     expect(parsed.expected_status).toBe(204);
+    expect(parsed.expected_keyword).toBeNull();
     expect(parsed.timeout_ms).toBe(8000);
+
+    const withKeyword = monitorFormSchema.parse({
+      name: 'API',
+      url: 'example.com/health',
+      expected_status: 200,
+      expected_keyword: '  ok  ',
+      timeout_ms: 8000,
+      is_public: false,
+      show_url_publicly: false,
+      is_paused: false,
+    });
+    expect(withKeyword.expected_keyword).toBe('ok');
   });
 
-  it('rejects out-of-bounds monitor timeouts', () => {
+  it('rejects out-of-bounds monitor timeouts and oversized keywords', () => {
     const res = monitorFormSchema.safeParse({
       name: 'API',
       url: 'https://example.com',
       expected_status: 200,
+      expected_keyword: '',
       timeout_ms: 500,
       is_public: false,
       show_url_publicly: false,
       is_paused: false,
     });
     expect(res.success).toBe(false);
+
+    const tooLong = monitorFormSchema.safeParse({
+      name: 'API',
+      url: 'https://example.com',
+      expected_status: 200,
+      expected_keyword: 'a'.repeat(101),
+      timeout_ms: 5000,
+      is_public: false,
+      show_url_publicly: false,
+      is_paused: false,
+    });
+    expect(tooLong.success).toBe(false);
   });
 
   it('validates status page slugs and descriptions', () => {

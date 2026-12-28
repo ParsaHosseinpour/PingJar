@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Download, ExternalLink, Pencil, Plus, Send, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Pencil, Plus, Send, Smartphone, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
@@ -21,7 +21,7 @@ const CHANNEL_TYPE_LABELS: Record<AlertChannelType, string> = {
 
 export function SettingsPage() {
   const { user, session, signOut } = useAuth();
-  const { canInstall, promptInstall, dismiss: dismissInstall } = useInstallPrompt();
+  const { canInstall, isInstalled, promptInstall, dismiss: dismissInstall } = useInstallPrompt();
   const navigate = useNavigate();
 
   // Status page state
@@ -33,6 +33,7 @@ export function SettingsPage() {
     null,
   );
   const [pageSavePhase, setPageSavePhase] = useState<MorphPhase>('idle');
+  const [copiedKey, setCopiedKey] = useState<'url' | 'badge' | null>(null);
 
   // Alert channels state
   const [channels, setChannels] = useState<AlertChannelRecord[]>([]);
@@ -141,6 +142,30 @@ export function SettingsPage() {
     setSlug(parsed.data.slug);
     setPageSavePhase('success');
     setStatusMessage({ kind: 'ok', text: 'Status page settings saved.' });
+  };
+
+  const handleCopyShare = async (kind: 'url' | 'badge') => {
+    if (!slug || !isEnabled) return;
+    const origin = window.location.origin;
+    const statusUrl = `${origin}/status/${slug}`;
+    const safeAlt = title.trim().replace(/[[\]]/g, '') || 'PingJar';
+    const text =
+      kind === 'url'
+        ? statusUrl
+        : `[![${safeAlt} status](${origin}/api/badge/${slug})](${statusUrl})`;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(kind);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === kind ? null : prev));
+      }, 2000);
+    } catch {
+      setStatusMessage({
+        kind: 'err',
+        text: 'Clipboard access was blocked. Copy the link manually from your status page.',
+      });
+    }
   };
 
   const resetChannelForm = () => {
@@ -421,6 +446,53 @@ export function SettingsPage() {
                 successLabel="Saved"
               />
             </form>
+
+            {slug && isEnabled && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-ink">Share &amp; README badge</p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    Link your live status page or embed an SVG badge in your README.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShare('url')}
+                    className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                  >
+                    {copiedKey === 'url' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-up-ink" aria-hidden="true" />
+                        Copied URL
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copy status URL
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShare('badge')}
+                    className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                  >
+                    {copiedKey === 'badge' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-up-ink" aria-hidden="true" />
+                        Copied badge
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        Copy Markdown badge
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Alert channels */}
@@ -629,34 +701,59 @@ export function SettingsPage() {
             </form>
           </section>
 
-          {/* Install app (shown only when browser supports install and not dismissed) */}
-          {canInstall && (
-            <section className="jar-card flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6">
-              <div className="min-w-0 flex-1">
-                <h2 className="text-sm font-semibold text-ink">Install app</h2>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Add PingJar to your home screen or dock for quick access. Live status always
-                  loads from the network.
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void promptInstall()}
-                  className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Install
-                </button>
-                <button
-                  type="button"
-                  onClick={dismissInstall}
-                  aria-label="Dismiss install prompt"
-                  className="rounded-[4px] p-1.5 text-ink-muted transition-colors hover:bg-sunken hover:text-ink"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
+          {/* Install app (hidden once installed in standalone mode) */}
+          {!isInstalled && (
+            <section className="jar-card px-5 py-4 sm:px-6">
+              {canInstall ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-sm font-semibold text-ink">Install app</h2>
+                    <p className="mt-0.5 text-xs text-ink-muted">
+                      Add PingJar to your home screen or dock for quick access. Live status always
+                      loads from the network.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void promptInstall()}
+                      className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      Install
+                    </button>
+                    <button
+                      type="button"
+                      onClick={dismissInstall}
+                      aria-label="Dismiss install prompt"
+                      className="rounded-[4px] p-1.5 text-ink-muted transition-colors hover:bg-sunken hover:text-ink"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start gap-3">
+                  <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                  <div className="min-w-0 space-y-1.5">
+                    <h2 className="text-sm font-semibold text-ink">Install app</h2>
+                    <p className="text-xs text-ink-muted">
+                      Add PingJar to your home screen for quick access. Live status always loads
+                      from the network.
+                    </p>
+                    <ul className="space-y-1 pt-0.5 text-xs text-ink-muted">
+                      <li>
+                        <strong className="font-medium text-ink">Android / Chrome:</strong> Tap the
+                        3-dot menu (⋮) → Install app or Add to Home screen
+                      </li>
+                      <li>
+                        <strong className="font-medium text-ink">iPhone / Safari:</strong> Tap Share
+                        → Add to Home Screen
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 

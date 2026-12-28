@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
-import { ArrowLeft, Globe, Pause, Pencil, Play, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Globe, Lock, Pause, Pencil, Play, RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
 import { HoldConfirmButton } from '../components/HoldConfirmButton';
@@ -24,6 +24,7 @@ import {
   formatDuration,
   formatLatency,
   formatRelativeTime,
+  getSslExpiryInfo,
 } from '../lib/uptime';
 import type { MonitorFormValues } from '../lib/validation';
 
@@ -122,6 +123,10 @@ export function MonitorDetailPage() {
   const bars30d = useMemo(() => buildLast30dBars(rollups, checks), [rollups, checks]);
   const uptime30d = useMemo(() => computeOverallUptime(bars30d), [bars30d]);
   const avgLatency = useMemo(() => computeAverageLatency(checks), [checks]);
+  const sslInfo = useMemo(
+    () => (monitor?.url.startsWith('https://') ? getSslExpiryInfo(monitor.ssl_expires_at) : null),
+    [monitor],
+  );
 
   const handleOpenEdit = (event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -139,6 +144,7 @@ export function MonitorDetailPage() {
         name: values.name,
         url: values.url,
         expected_status: values.expected_status,
+        expected_keyword: values.expected_keyword,
         timeout_ms: values.timeout_ms,
         is_public: values.is_public,
         show_url_publicly: values.show_url_publicly,
@@ -188,13 +194,20 @@ export function MonitorDetailPage() {
       const data = (await response.json()) as {
         ok?: boolean;
         isUp?: boolean;
+        nextStatus?: MonitorRecord['current_status'];
         latencyMs?: number | null;
         error?: string | null;
       };
       if (response.ok && data.ok) {
         const ms = typeof data.latencyMs === 'number' ? ` · ${Math.round(data.latencyMs)} ms` : '';
         setCheckPhase('success');
-        setCheckNote(data.isUp ? `Up${ms}` : data.error ?? 'Check reported down.');
+        setCheckNote(
+          data.isUp
+            ? `Up${ms}`
+            : data.nextStatus === 'degraded'
+              ? `${data.error ?? 'Check failed'} · warning (1/2)`
+              : data.error ?? 'Check reported down.',
+        );
         await loadDetail();
       } else {
         setCheckPhase('error');
@@ -239,6 +252,29 @@ export function MonitorDetailPage() {
                 )}
               </div>
               <p className="mt-1 break-all font-mono text-xs text-ink-muted">{monitor.url}</p>
+              {(sslInfo || monitor.expected_keyword) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums">
+                  {sslInfo && (
+                    <span
+                      className={`inline-flex items-center gap-1 ${
+                        sslInfo.status === 'expired'
+                          ? 'font-medium text-down-ink'
+                          : sslInfo.status === 'warning'
+                            ? 'font-medium text-degraded-ink'
+                            : 'text-ink-subtle'
+                      }`}
+                    >
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      {sslInfo.label}
+                    </span>
+                  )}
+                  {monitor.expected_keyword && (
+                    <span className="break-all text-ink-subtle">
+                      Expect text: <strong className="font-medium text-ink">{monitor.expected_keyword}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -287,6 +323,16 @@ export function MonitorDetailPage() {
               />
             </div>
           </div>
+
+          {monitor.current_status === 'degraded' && (
+            <div
+              role="status"
+              className="rounded-[5px] border border-degraded/40 bg-degraded-tint px-4 py-2.5 text-xs text-degraded-ink"
+            >
+              Last check failed (1 of 2 before an incident opens)
+              {monitor.last_error ? `: ${monitor.last_error}` : '.'}
+            </div>
+          )}
 
           {checkNote && (
             <div

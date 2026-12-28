@@ -8,6 +8,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldAlert,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/AppShell';
@@ -25,6 +26,7 @@ import {
   formatDuration,
   formatLatency,
   formatRelativeTime,
+  getSslExpiryInfo,
   sanitizeDisplayHost,
 } from '../lib/uptime';
 import type { MonitorFormValues } from '../lib/validation';
@@ -127,10 +129,12 @@ export function DashboardPage() {
 
   const summary = useMemo(() => {
     const up = monitors.filter((m) => m.current_status === 'up').length;
+    const degraded = monitors.filter((m) => m.current_status === 'degraded').length;
     const down = monitors.filter((m) => m.current_status === 'down').length;
     return {
       total: monitors.length,
       up,
+      degraded,
       down,
       openIncidents: openIncidents.length,
     };
@@ -151,6 +155,7 @@ export function DashboardPage() {
           name: values.name,
           url: values.url,
           expected_status: values.expected_status,
+          expected_keyword: values.expected_keyword,
           timeout_ms: values.timeout_ms,
           is_public: values.is_public,
           show_url_publicly: values.show_url_publicly,
@@ -164,6 +169,7 @@ export function DashboardPage() {
         name: values.name,
         url: values.url,
         expected_status: values.expected_status,
+        expected_keyword: values.expected_keyword,
         timeout_ms: values.timeout_ms,
         is_public: values.is_public,
         show_url_publicly: values.show_url_publicly,
@@ -229,6 +235,7 @@ export function DashboardPage() {
       const data = (await response.json()) as {
         ok?: boolean;
         isUp?: boolean;
+        nextStatus?: MonitorRecord['current_status'];
         latencyMs?: number | null;
         error?: string | null;
       };
@@ -236,11 +243,16 @@ export function DashboardPage() {
       if (response.ok && data.ok) {
         const latencyNote =
           typeof data.latencyMs === 'number' ? ` · ${Math.round(data.latencyMs)} ms` : '';
+        const message = data.isUp
+          ? `Up${latencyNote}`
+          : data.nextStatus === 'degraded'
+            ? `${data.error ?? 'Check failed'} · warning (1/2)`
+            : data.error ?? 'Check reported down.';
         setCheckFeedback((prev) => ({
           ...prev,
           [monitor.id]: {
             phase: 'success',
-            message: data.isUp ? `Up${latencyNote}` : data.error ?? 'Check reported down.',
+            message,
           },
         }));
         await loadData();
@@ -285,22 +297,35 @@ export function DashboardPage() {
       {/* Summary strip */}
       <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Summary">
         {[
-          { label: 'Total', value: summary.total, tone: 'text-ink' },
-          { label: 'Operational', value: summary.up, tone: summary.up > 0 ? 'text-up-ink' : 'text-ink' },
-          { label: 'Down', value: summary.down, tone: summary.down > 0 ? 'text-down-ink' : 'text-ink' },
+          { label: 'Total', value: summary.total, tone: 'text-ink', note: null as string | null },
+          {
+            label: 'Operational',
+            value: summary.up,
+            tone: summary.up > 0 ? 'text-up-ink' : 'text-ink',
+            note: summary.degraded > 0 ? `${summary.degraded} degraded` : null,
+          },
+          { label: 'Down', value: summary.down, tone: summary.down > 0 ? 'text-down-ink' : 'text-ink', note: null },
           {
             label: 'Open incidents',
             value: summary.openIncidents,
             tone: summary.openIncidents > 0 ? 'text-down-ink' : 'text-ink',
+            note: null,
           },
         ].map((stat) => (
           <div key={stat.label} className="jar-card min-w-0 px-4 py-3">
             <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
               {stat.label}
             </p>
-            <p className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${stat.tone}`}>
-              {stat.value}
-            </p>
+            <div className="mt-1 flex flex-wrap items-baseline gap-2">
+              <p className={`font-mono text-2xl font-semibold tabular-nums ${stat.tone}`}>
+                {stat.value}
+              </p>
+              {stat.note && (
+                <span className="font-mono text-[10px] font-medium text-degraded-ink tabular-nums">
+                  {stat.note}
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </section>
@@ -378,6 +403,10 @@ export function DashboardPage() {
             {monitors.map((monitor) => {
               const buckets = buildLast24hBuckets(checksByMonitor.get(monitor.id) ?? []);
               const busy = busyId === monitor.id;
+              const sslInfo = monitor.url.startsWith('https://')
+                ? getSslExpiryInfo(monitor.ssl_expires_at)
+                : null;
+              const showSslChip = sslInfo !== null && sslInfo.status !== 'ok';
 
               return (
                 <article
@@ -400,6 +429,19 @@ export function DashboardPage() {
                           >
                             <Globe className="h-2.5 w-2.5" aria-hidden="true" />
                             Public
+                          </span>
+                        )}
+                        {showSslChip && sslInfo && (
+                          <span
+                            title={sslInfo.label}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                              sslInfo.status === 'expired'
+                                ? 'border-down/40 bg-down-tint text-down-ink'
+                                : 'border-degraded/40 bg-degraded-tint text-degraded-ink'
+                            }`}
+                          >
+                            <ShieldAlert className="h-2.5 w-2.5" aria-hidden="true" />
+                            {sslInfo.shortLabel}
                           </span>
                         )}
                       </div>
@@ -440,6 +482,13 @@ export function DashboardPage() {
                       </strong>
                     </div>
                   </div>
+
+                  {monitor.current_status === 'degraded' && (
+                    <p className="mt-3 break-words rounded-[4px] border border-degraded/40 bg-degraded-tint px-2.5 py-1.5 font-mono text-[11px] text-degraded-ink">
+                      1 failed check — waiting for a second before alerting
+                      {monitor.last_error ? ` (${monitor.last_error})` : ''}.
+                    </p>
+                  )}
 
                   {monitor.last_error && monitor.current_status === 'down' && (
                     <p className="mt-3 break-words rounded-[4px] border border-down/30 bg-down-tint px-2.5 py-1.5 font-mono text-[11px] text-down-ink">

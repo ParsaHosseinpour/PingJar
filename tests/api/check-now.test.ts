@@ -33,9 +33,12 @@ const baseMonitor: DueMonitorRecord = {
   name: 'My Site',
   url: 'https://example.com',
   expected_status: 200,
+  expected_keyword: null,
   timeout_ms: 10000,
   is_paused: false,
   current_status: 'up',
+  consecutive_failures: 0,
+  ssl_expires_at: null,
   last_checked_at: '2026-12-28T03:00:00.000Z',
   lease_until: null,
 };

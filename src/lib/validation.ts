@@ -103,6 +103,11 @@ export const monitorFormSchema = z.object({
     .int('Enter a whole HTTP status code.')
     .min(100, 'Status code must be between 100 and 599.')
     .max(599, 'Status code must be between 100 and 599.'),
+  expected_keyword: z
+    .string()
+    .trim()
+    .max(100, 'Text must be 100 characters or fewer.')
+    .transform((value) => (value.length > 0 ? value : null)),
   timeout_ms: z.coerce
     .number()
     .int('Enter a whole millisecond value.')

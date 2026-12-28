@@ -42,6 +42,7 @@ function MonitorFormDialog({
   const [expectedStatus, setExpectedStatus] = useState(
     String(initialMonitor?.expected_status ?? 200),
   );
+  const [expectedKeyword, setExpectedKeyword] = useState(initialMonitor?.expected_keyword ?? '');
   const [timeoutMs, setTimeoutMs] = useState(String(initialMonitor?.timeout_ms ?? 10000));
   const [isPublic, setIsPublic] = useState(initialMonitor?.is_public ?? false);
   const [showUrlPublicly, setShowUrlPublicly] = useState(
@@ -55,6 +56,7 @@ function MonitorFormDialog({
 
   const hasCustomAdvanced =
     expectedStatus !== '200' ||
+    expectedKeyword.trim().length > 0 ||
     timeoutMs !== '10000' ||
     showUrlPublicly ||
     isPaused;
@@ -125,6 +127,7 @@ function MonitorFormDialog({
       name,
       url: normalizedUrl,
       expected_status: expectedStatus,
+      expected_keyword: expectedKeyword,
       timeout_ms: timeoutMs,
       is_public: isPublic,
       show_url_publicly: isPublic ? showUrlPublicly : false,
@@ -331,6 +334,25 @@ function MonitorFormDialog({
                       className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-sm text-ink tabular-nums transition-colors focus:border-ink focus:outline-none"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label htmlFor="mon-keyword" className="block text-xs font-medium text-ink">
+                    Text that must appear (optional)
+                  </label>
+                  <input
+                    id="mon-keyword"
+                    type="text"
+                    maxLength={100}
+                    value={expectedKeyword}
+                    onChange={(e) => setExpectedKeyword(e.target.value)}
+                    placeholder="ok"
+                    className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-xs text-ink transition-colors focus:border-ink focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-ink-muted">
+                    Checks the first 64 KB of the response (case-insensitive), e.g.{' '}
+                    <code className="font-mono text-ink">ok</code> for JSON health endpoints.
+                  </p>
                 </div>
 
                 {isPublic && (

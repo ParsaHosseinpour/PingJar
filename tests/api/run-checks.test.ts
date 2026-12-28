@@ -40,7 +40,7 @@ describe('mapWithConcurrency', () => {
 });
 
 describe('runDueChecks', () => {
-  it('claims due monitors, opens incident on confirmed down, resolves on recovery, and dispatches alerts', async () => {
+  it('claims due monitors, opens incident on 2nd consecutive failure, resolves on recovery, and dispatches alerts', async () => {
     const monitors: DueMonitorRecord[] = [
       {
         id: 'm-down',
@@ -48,9 +48,12 @@ describe('runDueChecks', () => {
         name: 'Checkout',
         url: 'https://checkout.example.com/health',
         expected_status: 200,
+        expected_keyword: null,
         timeout_ms: 10000,
         is_paused: false,
-        current_status: 'up',
+        current_status: 'degraded',
+        consecutive_failures: 1,
+        ssl_expires_at: null,
         last_checked_at: null,
         lease_until: null,
       },
@@ -60,9 +63,12 @@ describe('runDueChecks', () => {
         name: 'Docs',
         url: 'https://docs.example.com/',
         expected_status: 200,
+        expected_keyword: 'ok',
         timeout_ms: 10000,
         is_paused: false,
         current_status: 'down',
+        consecutive_failures: 2,
+        ssl_expires_at: null,
         last_checked_at: null,
         lease_until: null,
       },
@@ -72,9 +78,12 @@ describe('runDueChecks', () => {
         name: 'Leased',
         url: 'https://leased.example.com/',
         expected_status: 200,
+        expected_keyword: null,
         timeout_ms: 10000,
         is_paused: false,
         current_status: 'up',
+        consecutive_failures: 0,
+        ssl_expires_at: null,
         last_checked_at: null,
         lease_until: '2026-12-28T02:05:00.000Z',
       },
@@ -108,9 +117,10 @@ describe('runDueChecks', () => {
       url,
       statusCode: url.includes('checkout') ? 503 : 200,
       headers: {},
-      body: '',
+      body: url.includes('docs') ? '{"status":"OK"}' : '',
       redirectCount: 0,
       latencyMs: 120,
+      sslExpiresAt: url.includes('docs') ? '2027-03-15T00:00:00.000Z' : null,
     }));
 
     const deliverAlertFn = vi.fn(async (channel) => ({
@@ -140,12 +150,92 @@ describe('runDueChecks', () => {
       alertsSent: 2,
       alertsFailed: 0,
     });
+    expect(requestFn).toHaveBeenCalledWith(
+      'https://docs.example.com/',
+      expect.objectContaining({
+        drainBody: false,
+        maxBodyBytes: 65536,
+      }),
+    );
+    expect(store.updateMonitorResult).toHaveBeenCalledWith(
+      'm-recover',
+      expect.objectContaining({
+        current_status: 'up',
+        consecutive_failures: 0,
+        ssl_expires_at: '2027-03-15T00:00:00.000Z',
+      }),
+    );
     expect(store.claimMonitor).toHaveBeenCalledTimes(2);
     expect(store.openIncident).toHaveBeenCalledTimes(1);
     expect(store.resolveIncident).toHaveBeenCalledWith(9, '2026-12-28T02:00:00.000Z');
     expect(deliverAlertFn).toHaveBeenCalledTimes(2);
     expect(store.updateIncidentAlertStatus).toHaveBeenCalledWith(10, 'sent');
     expect(store.updateIncidentAlertStatus).toHaveBeenCalledWith(9, 'sent');
+  });
+
+  it('marks first failure as degraded without opening an incident or sending alerts', async () => {
+    const store: CheckRunnerStore = {
+      listDueMonitors: vi.fn(async () => [
+        {
+          id: 'm-first-fail',
+          user_id: 'u1',
+          name: 'API',
+          url: 'https://api.example.com/health',
+          expected_status: 200,
+          expected_keyword: 'healthy',
+          timeout_ms: 10000,
+          is_paused: false,
+          current_status: 'up' as const,
+          consecutive_failures: 0,
+          ssl_expires_at: null,
+          last_checked_at: null,
+          lease_until: null,
+        },
+      ]),
+      claimMonitor: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => {}),
+      getOpenIncident: vi.fn(async () => null),
+      insertCheck: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async () => {}),
+      openIncident: vi.fn(async () => ({ id: 1, alreadyOpen: false })),
+      updateIncidentError: vi.fn(async () => {}),
+      resolveIncident: vi.fn(async () => {}),
+      updateIncidentAlertStatus: vi.fn(async () => {}),
+      listEnabledAlertChannels: vi.fn(async () => []),
+    };
+
+    const requestFn = vi.fn(async (url: string) => ({
+      url,
+      statusCode: 200,
+      headers: {},
+      body: '{"status":"degraded"}',
+      redirectCount: 0,
+      latencyMs: 90,
+      sslExpiresAt: '2027-01-20T00:00:00.000Z',
+    }));
+
+    const deliverAlertFn = vi.fn();
+
+    const summary = await runDueChecks({
+      store,
+      requestFn,
+      deliverAlertFn,
+      now: () => new Date('2026-12-28T02:00:00.000Z'),
+      sleep: async () => {},
+      retryDelayMs: 0,
+    });
+
+    expect(summary.incidentsOpened).toBe(0);
+    expect(deliverAlertFn).not.toHaveBeenCalled();
+    expect(store.openIncident).not.toHaveBeenCalled();
+    expect(store.updateMonitorResult).toHaveBeenCalledWith(
+      'm-first-fail',
+      expect.objectContaining({
+        current_status: 'degraded',
+        consecutive_failures: 1,
+        last_error: 'Keyword not found',
+      }),
+    );
   });
 });
 

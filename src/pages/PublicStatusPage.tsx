@@ -13,7 +13,13 @@ import {
   type DailyUptimeBar,
 } from '../lib/uptime';
 
-type OverallStatus = 'operational' | 'partial_outage' | 'major_outage' | 'pending' | 'empty';
+type OverallStatus =
+  | 'operational'
+  | 'degraded'
+  | 'partial_outage'
+  | 'major_outage'
+  | 'pending'
+  | 'empty';
 
 interface PublicMonitorDto {
   key: string;
@@ -52,6 +58,11 @@ const BANNER_STYLES: Record<
     label: 'All systems operational',
     dotClass: 'bg-up',
     borderClass: 'border-line',
+  },
+  degraded: {
+    label: 'Degraded performance',
+    dotClass: 'bg-degraded',
+    borderClass: 'border-degraded/50',
   },
   partial_outage: {
     label: 'Partial outage',

@@ -21,6 +21,7 @@ const DEFAULT_DUE_INTERVAL_MS = 4 * 60 * 1000;
 const DEFAULT_LEASE_DURATION_MS = 90 * 1000;
 const DEFAULT_BATCH_LIMIT = 100;
 const DEFAULT_RETRY_DELAY_MS = 1500;
+const KEYWORD_MAX_BODY_BYTES = 64 * 1024;
 export const MANUAL_CHECK_COOLDOWN_MS = 60 * 1000;
 const USER_AGENT = 'PingJar/0.1 (+https://github.com/ParsaHosseinpour/PingJar)';
 
@@ -41,9 +42,12 @@ export interface DueMonitorRecord {
   name: string;
   url: string;
   expected_status: number;
+  expected_keyword: string | null;
   timeout_ms: number;
   is_paused: boolean;
   current_status: MonitorStatus;
+  consecutive_failures: number;
+  ssl_expires_at: string | null;
   last_checked_at: string | null;
   lease_until: string | null;
 }
@@ -64,10 +68,12 @@ export interface CheckRunnerStore {
     monitorId: string,
     payload: {
       current_status: MonitorStatus;
+      consecutive_failures: number;
       last_status_code: number | null;
       last_latency_ms: number | null;
       last_error: string | null;
       last_checked_at: string;
+      ssl_expires_at?: string | null;
       last_changed_at?: string;
       lease_until: null;
     },
@@ -167,14 +173,19 @@ async function executeSingleAttempt(
   monitor: DueMonitorRecord,
   requestFn: (url: string, options?: SafeRequestOptions) => Promise<SafeResponse>,
 ): Promise<CheckAttemptResult> {
+  const keyword = monitor.expected_keyword?.trim() ?? '';
+  const hasKeyword = keyword.length > 0;
+
   try {
     const response = await requestFn(monitor.url, {
       method: 'GET',
       timeoutMs: monitor.timeout_ms,
       maxRedirects: 3,
-      drainBody: true,
+      drainBody: !hasKeyword,
+      ...(hasKeyword ? { maxBodyBytes: KEYWORD_MAX_BODY_BYTES } : {}),
       headers: {
         'user-agent': USER_AGENT,
+        ...(hasKeyword ? { 'accept-encoding': 'identity' } : {}),
       },
     });
     return evaluateCheckAttempt(
@@ -182,6 +193,12 @@ async function executeSingleAttempt(
       monitor.expected_status,
       response.latencyMs,
       null,
+      true,
+      {
+        expectedKeyword: hasKeyword ? keyword : null,
+        responseBody: hasKeyword ? response.body : undefined,
+        sslExpiresAt: response.sslExpiresAt ?? null,
+      },
     );
   } catch (err) {
     if (err instanceof SsrfError) {
@@ -201,7 +218,7 @@ function createSupabaseStore(): CheckRunnerStore {
       const { data, error } = await client
         .from('monitors')
         .select(
-          'id, user_id, name, url, expected_status, timeout_ms, is_paused, current_status, last_checked_at, lease_until',
+          'id, user_id, name, url, expected_status, expected_keyword, timeout_ms, is_paused, current_status, consecutive_failures, ssl_expires_at, last_checked_at, lease_until',
         )
         .eq('is_paused', false)
         .or(`last_checked_at.is.null,last_checked_at.lte.${dueCutoffIso}`)
@@ -218,7 +235,7 @@ function createSupabaseStore(): CheckRunnerStore {
       const { data, error } = await client
         .from('monitors')
         .select(
-          'id, user_id, name, url, expected_status, timeout_ms, is_paused, current_status, last_checked_at, lease_until',
+          'id, user_id, name, url, expected_status, expected_keyword, timeout_ms, is_paused, current_status, consecutive_failures, ssl_expires_at, last_checked_at, lease_until',
         )
         .eq('id', monitorId)
         .eq('user_id', userId)
@@ -393,6 +410,7 @@ async function executeAndPersistMonitorCheck(
       currentStatus: monitor.current_status,
       isPaused: monitor.is_paused,
       hasOpenIncident: openIncident !== null,
+      consecutiveFailures: monitor.consecutive_failures ?? 0,
     },
     outcome,
     monitor.expected_status,
@@ -406,10 +424,12 @@ async function executeAndPersistMonitorCheck(
   await context.store.insertCheck(monitor.id, outcome, checkedAtIso);
   await context.store.updateMonitorResult(monitor.id, {
     current_status: transition.nextStatus,
+    consecutive_failures: transition.nextConsecutiveFailures,
     last_status_code: outcome.statusCode,
     last_latency_ms: outcome.latencyMs,
     last_error: outcome.error,
     last_checked_at: checkedAtIso,
+    ...(outcome.isUp && outcome.sslExpiresAt ? { ssl_expires_at: outcome.sslExpiresAt } : {}),
     ...(transition.statusChanged ? { last_changed_at: checkedAtIso } : {}),
     lease_until: null,
   });

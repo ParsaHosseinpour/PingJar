@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatLatency,
   formatRelativeTime,
+  getSslExpiryInfo,
   maskWebhookUrl,
   sanitizeDisplayHost,
 } from './uptime';
@@ -95,5 +96,46 @@ describe('formatters', () => {
     expect(maskWebhookUrl('https://discord.com/api/webhooks/123456/secret-token')).toBe(
       'https://discord.com...-token',
     );
+  });
+});
+
+describe('getSslExpiryInfo', () => {
+  const now = new Date('2026-12-28T00:00:00.000Z');
+
+  it('returns null for missing or invalid timestamps', () => {
+    expect(getSslExpiryInfo(null, now)).toBeNull();
+    expect(getSslExpiryInfo('not-a-date', now)).toBeNull();
+  });
+
+  it('classifies ok (>= 14d), warning (< 14d), sub-day warning, and expired (<= 0)', () => {
+    expect(getSslExpiryInfo('2027-01-27T00:00:00.000Z', now)).toMatchObject({
+      status: 'ok',
+      daysRemaining: 30,
+      expiresDateUtc: '2027-01-27',
+    });
+    expect(getSslExpiryInfo('2027-01-11T00:00:00.000Z', now)).toMatchObject({
+      status: 'ok',
+      daysRemaining: 14,
+    });
+    expect(getSslExpiryInfo('2027-01-10T23:59:00.000Z', now)).toMatchObject({
+      status: 'warning',
+      daysRemaining: 13,
+      shortLabel: 'SSL 13d',
+    });
+    expect(getSslExpiryInfo('2026-12-28T06:00:00.000Z', now)).toMatchObject({
+      status: 'warning',
+      daysRemaining: 0,
+      shortLabel: 'SSL <1d',
+    });
+    expect(getSslExpiryInfo('2026-12-28T00:00:00.000Z', now)).toMatchObject({
+      status: 'expired',
+      daysRemaining: 0,
+      shortLabel: 'SSL expired',
+    });
+    expect(getSslExpiryInfo('2026-12-20T00:00:00.000Z', now)).toMatchObject({
+      status: 'expired',
+      daysRemaining: 0,
+      shortLabel: 'SSL expired',
+    });
   });
 });

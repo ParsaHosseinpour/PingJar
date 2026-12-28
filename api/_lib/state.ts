@@ -1,4 +1,4 @@
-export type MonitorStatus = 'unknown' | 'up' | 'down' | 'paused';
+export type MonitorStatus = 'unknown' | 'up' | 'degraded' | 'down' | 'paused';
 
 export interface CheckAttemptResult {
   isUp: boolean;
@@ -7,6 +7,8 @@ export interface CheckAttemptResult {
   error: string | null;
   /** Set to false for deterministic policy rejections (e.g., SSRF blocks) to avoid futile retries. */
   retryable?: boolean;
+  /** Leaf TLS certificate expiration ISO timestamp captured during HTTPS checks. */
+  sslExpiresAt?: string | null;
 }
 
 export interface ConfirmedCheckOutcome {
@@ -15,6 +17,7 @@ export interface ConfirmedCheckOutcome {
   latencyMs: number | null;
   error: string | null;
   attempts: 1 | 2;
+  sslExpiresAt?: string | null;
 }
 
 export interface MonitorSnapshot {
@@ -23,6 +26,7 @@ export interface MonitorSnapshot {
   currentStatus: MonitorStatus;
   isPaused: boolean;
   hasOpenIncident: boolean;
+  consecutiveFailures?: number;
 }
 
 export type IncidentAction = 'none' | 'open' | 'update' | 'resolve';
@@ -31,10 +35,17 @@ export type AlertEvent = 'none' | 'monitor.down' | 'monitor.up';
 export interface StateTransition {
   skip: boolean;
   nextStatus: MonitorStatus;
+  nextConsecutiveFailures: number;
   statusChanged: boolean;
   incidentAction: IncidentAction;
   alertEvent: AlertEvent;
   summary: string | null;
+}
+
+export interface EvaluateAttemptOptions {
+  expectedKeyword?: string | null;
+  responseBody?: string;
+  sslExpiresAt?: string | null;
 }
 
 const MAX_TEXT_LENGTH = 240;
@@ -45,7 +56,15 @@ export function truncateText(input: string, maxLength: number = MAX_TEXT_LENGTH)
 }
 
 /**
- * Evaluates a single HTTP check attempt against the monitor's expected status code.
+ * Case-insensitive substring check against the bounded response body slice.
+ */
+export function matchesExpectedKeyword(body: string, keyword: string): boolean {
+  return body.toLowerCase().includes(keyword.toLowerCase());
+}
+
+/**
+ * Evaluates a single HTTP check attempt against the monitor's expected status code
+ * and optional expected response keyword.
  */
 export function evaluateCheckAttempt(
   statusCode: number | null,
@@ -53,6 +72,7 @@ export function evaluateCheckAttempt(
   latencyMs: number | null,
   error: string | null,
   retryable: boolean = true,
+  options: EvaluateAttemptOptions = {},
 ): CheckAttemptResult {
   if (error !== null) {
     return {
@@ -61,6 +81,7 @@ export function evaluateCheckAttempt(
       latencyMs,
       error: truncateText(error),
       retryable,
+      sslExpiresAt: null,
     };
   }
 
@@ -71,25 +92,41 @@ export function evaluateCheckAttempt(
       latencyMs,
       error: 'No HTTP status code received.',
       retryable,
+      sslExpiresAt: null,
     };
   }
 
-  if (statusCode === expectedStatus) {
+  if (statusCode !== expectedStatus) {
     return {
-      isUp: true,
+      isUp: false,
       statusCode,
       latencyMs,
-      error: null,
-      retryable: false,
+      error: truncateText(`Expected HTTP ${expectedStatus}, got ${statusCode}`),
+      retryable: true,
+      sslExpiresAt: null,
+    };
+  }
+
+  const keyword = options.expectedKeyword?.trim();
+  if (keyword && !matchesExpectedKeyword(options.responseBody ?? '', keyword)) {
+    // Keep the error generic so private keywords are never echoed onto public status incidents.
+    return {
+      isUp: false,
+      statusCode,
+      latencyMs,
+      error: 'Keyword not found',
+      retryable: true,
+      sslExpiresAt: options.sslExpiresAt ?? null,
     };
   }
 
   return {
-    isUp: false,
+    isUp: true,
     statusCode,
     latencyMs,
-    error: truncateText(`Expected HTTP ${expectedStatus}, got ${statusCode}`),
-    retryable: true,
+    error: null,
+    retryable: false,
+    sslExpiresAt: options.sslExpiresAt ?? null,
   };
 }
 
@@ -121,6 +158,7 @@ export async function runWithRetry(
       latencyMs: first.latencyMs,
       error: first.error,
       attempts: 1,
+      sslExpiresAt: first.sslExpiresAt ?? null,
     };
   }
 
@@ -135,6 +173,7 @@ export async function runWithRetry(
     latencyMs: second.latencyMs,
     error: second.error,
     attempts: 2,
+    sslExpiresAt: second.sslExpiresAt ?? null,
   };
 }
 
@@ -152,19 +191,23 @@ function formatDownSummary(outcome: ConfirmedCheckOutcome, expectedStatus?: numb
 /**
  * Pure monitor & incident state transition function.
  * - Paused monitors are skipped (no status change, incident change, or alert).
- * - Confirmed down opens an incident (and fires `monitor.down`) only if none is open;
- *   repeated failures update `last_error` without alert spam.
- * - Recovery resolves any open incident and fires `monitor.up`.
+ * - First failed check run marks the monitor `degraded` without opening an incident or alerting.
+ * - Second consecutive failed check run (or any failure while an incident is already open)
+ *   marks `down`; opens an incident & fires `monitor.down` only if none is open.
+ * - Recovery resets `consecutiveFailures` to 0, resolves any open incident, and fires `monitor.up`.
  */
 export function computeStateTransition(
   monitor: MonitorSnapshot,
   outcome: ConfirmedCheckOutcome,
   expectedStatus?: number,
 ): StateTransition {
+  const prevFailures = Math.max(0, monitor.consecutiveFailures ?? 0);
+
   if (monitor.isPaused || monitor.currentStatus === 'paused') {
     return {
       skip: true,
       nextStatus: 'paused',
+      nextConsecutiveFailures: prevFailures,
       statusChanged: false,
       incidentAction: 'none',
       alertEvent: 'none',
@@ -177,6 +220,7 @@ export function computeStateTransition(
     return {
       skip: false,
       nextStatus: 'up',
+      nextConsecutiveFailures: 0,
       statusChanged: monitor.currentStatus !== 'up',
       incidentAction: monitor.hasOpenIncident ? 'resolve' : 'none',
       alertEvent: wasDown ? 'monitor.up' : 'none',
@@ -190,13 +234,27 @@ export function computeStateTransition(
     };
   }
 
+  const nextConsecutiveFailures = prevFailures + 1;
   const summary = formatDownSummary(outcome, expectedStatus);
   if (monitor.hasOpenIncident) {
     return {
       skip: false,
       nextStatus: 'down',
+      nextConsecutiveFailures,
       statusChanged: monitor.currentStatus !== 'down',
       incidentAction: 'update',
+      alertEvent: 'none',
+      summary,
+    };
+  }
+
+  if (nextConsecutiveFailures < 2) {
+    return {
+      skip: false,
+      nextStatus: 'degraded',
+      nextConsecutiveFailures,
+      statusChanged: monitor.currentStatus !== 'degraded',
+      incidentAction: 'none',
       alertEvent: 'none',
       summary,
     };
@@ -205,6 +263,7 @@ export function computeStateTransition(
   return {
     skip: false,
     nextStatus: 'down',
+    nextConsecutiveFailures,
     statusChanged: monitor.currentStatus !== 'down',
     incidentAction: 'open',
     alertEvent: 'monitor.down',

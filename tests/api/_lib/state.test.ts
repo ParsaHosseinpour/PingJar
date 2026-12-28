@@ -15,6 +15,7 @@ describe('evaluateCheckAttempt', () => {
       latencyMs: 120,
       error: null,
       retryable: false,
+      sslExpiresAt: null,
     });
   });
 
@@ -25,6 +26,39 @@ describe('evaluateCheckAttempt', () => {
       latencyMs: 410,
       error: 'Expected HTTP 200, got 503',
       retryable: true,
+      sslExpiresAt: null,
+    });
+  });
+
+  it('checks optional expected keyword case-insensitively and hides keyword value on failure', () => {
+    expect(
+      evaluateCheckAttempt(200, 200, 85, null, true, {
+        expectedKeyword: 'OK',
+        responseBody: '{"status":"ok"}',
+        sslExpiresAt: '2027-02-01T00:00:00.000Z',
+      }),
+    ).toEqual({
+      isUp: true,
+      statusCode: 200,
+      latencyMs: 85,
+      error: null,
+      retryable: false,
+      sslExpiresAt: '2027-02-01T00:00:00.000Z',
+    });
+
+    expect(
+      evaluateCheckAttempt(200, 200, 92, null, true, {
+        expectedKeyword: 'secret-ready-token',
+        responseBody: '{"status":"booting"}',
+        sslExpiresAt: '2027-02-01T00:00:00.000Z',
+      }),
+    ).toEqual({
+      isUp: false,
+      statusCode: 200,
+      latencyMs: 92,
+      error: 'Keyword not found',
+      retryable: true,
+      sslExpiresAt: '2027-02-01T00:00:00.000Z',
     });
   });
 
@@ -46,11 +80,13 @@ describe('runWithRetry', () => {
       statusCode: 200,
       latencyMs: 80,
       error: null,
+      sslExpiresAt: '2027-03-01T00:00:00.000Z',
     }));
 
     const outcome = await runWithRetry(attempt, { sleep, retryDelayMs: 1500 });
     expect(outcome.attempts).toBe(1);
     expect(outcome.isUp).toBe(true);
+    expect(outcome.sslExpiresAt).toBe('2027-03-01T00:00:00.000Z');
     expect(attempt).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
   });
@@ -130,10 +166,12 @@ describe('computeStateTransition', () => {
       currentStatus: 'paused' as const,
       isPaused: true,
       hasOpenIncident: false,
+      consecutiveFailures: 1,
     };
     expect(computeStateTransition(paused, downOutcome, 200)).toEqual({
       skip: true,
       nextStatus: 'paused',
+      nextConsecutiveFailures: 1,
       statusChanged: false,
       incidentAction: 'none',
       alertEvent: 'none',
@@ -150,6 +188,7 @@ describe('computeStateTransition', () => {
     expect(res).toMatchObject({
       skip: false,
       nextStatus: 'up',
+      nextConsecutiveFailures: 0,
       statusChanged: true,
       incidentAction: 'none',
       alertEvent: 'none',
@@ -165,21 +204,54 @@ describe('computeStateTransition', () => {
     expect(res).toMatchObject({
       skip: false,
       nextStatus: 'up',
+      nextConsecutiveFailures: 0,
       statusChanged: false,
       incidentAction: 'none',
       alertEvent: 'none',
     });
   });
 
-  it('opens an incident and fires monitor.down on up -> down', () => {
+  it('marks degraded without opening incident or alerting on the first failed check run', () => {
     const res = computeStateTransition(
-      { id: 'm1', name: 'API', currentStatus: 'up', isPaused: false, hasOpenIncident: false },
+      {
+        id: 'm1',
+        name: 'API',
+        currentStatus: 'up',
+        isPaused: false,
+        hasOpenIncident: false,
+        consecutiveFailures: 0,
+      },
+      downOutcome,
+      200,
+    );
+    expect(res).toEqual({
+      skip: false,
+      nextStatus: 'degraded',
+      nextConsecutiveFailures: 1,
+      statusChanged: true,
+      incidentAction: 'none',
+      alertEvent: 'none',
+      summary: 'Expected HTTP 200, got 503',
+    });
+  });
+
+  it('opens an incident and fires monitor.down on the second consecutive failed check run', () => {
+    const res = computeStateTransition(
+      {
+        id: 'm1',
+        name: 'API',
+        currentStatus: 'degraded',
+        isPaused: false,
+        hasOpenIncident: false,
+        consecutiveFailures: 1,
+      },
       downOutcome,
       200,
     );
     expect(res).toEqual({
       skip: false,
       nextStatus: 'down',
+      nextConsecutiveFailures: 2,
       statusChanged: true,
       incidentAction: 'open',
       alertEvent: 'monitor.down',
@@ -187,15 +259,47 @@ describe('computeStateTransition', () => {
     });
   });
 
+  it('resets consecutive failures from degraded -> up without firing a recovery alert', () => {
+    const res = computeStateTransition(
+      {
+        id: 'm1',
+        name: 'API',
+        currentStatus: 'degraded',
+        isPaused: false,
+        hasOpenIncident: false,
+        consecutiveFailures: 1,
+      },
+      upOutcome,
+      200,
+    );
+    expect(res).toEqual({
+      skip: false,
+      nextStatus: 'up',
+      nextConsecutiveFailures: 0,
+      statusChanged: true,
+      incidentAction: 'none',
+      alertEvent: 'none',
+      summary: null,
+    });
+  });
+
   it('updates open incident without alert spam on down -> down', () => {
     const res = computeStateTransition(
-      { id: 'm1', name: 'API', currentStatus: 'down', isPaused: false, hasOpenIncident: true },
+      {
+        id: 'm1',
+        name: 'API',
+        currentStatus: 'down',
+        isPaused: false,
+        hasOpenIncident: true,
+        consecutiveFailures: 2,
+      },
       downOutcome,
       200,
     );
     expect(res).toMatchObject({
       skip: false,
       nextStatus: 'down',
+      nextConsecutiveFailures: 3,
       statusChanged: false,
       incidentAction: 'update',
       alertEvent: 'none',
@@ -204,13 +308,21 @@ describe('computeStateTransition', () => {
 
   it('resolves open incident and fires monitor.up on recovery', () => {
     const res = computeStateTransition(
-      { id: 'm1', name: 'API', currentStatus: 'down', isPaused: false, hasOpenIncident: true },
+      {
+        id: 'm1',
+        name: 'API',
+        currentStatus: 'down',
+        isPaused: false,
+        hasOpenIncident: true,
+        consecutiveFailures: 3,
+      },
       upOutcome,
       200,
     );
     expect(res).toEqual({
       skip: false,
       nextStatus: 'up',
+      nextConsecutiveFailures: 0,
       statusChanged: true,
       incidentAction: 'resolve',
       alertEvent: 'monitor.up',

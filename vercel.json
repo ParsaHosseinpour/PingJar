@@ -17,6 +17,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/badge/:slug",
+      "destination": "/api/badge?slug=:slug"
+    },
+    {
       "source": "/status/:slug",
       "destination": "/api/status-meta?slug=:slug"
     },

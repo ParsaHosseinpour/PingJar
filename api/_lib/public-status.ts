@@ -1,7 +1,13 @@
 import { createAdminClient } from './supabase.js';
 
-export type PublicMonitorStatus = 'unknown' | 'up' | 'down' | 'paused';
-export type OverallStatus = 'operational' | 'partial_outage' | 'major_outage' | 'pending' | 'empty';
+export type PublicMonitorStatus = 'unknown' | 'up' | 'degraded' | 'down' | 'paused';
+export type OverallStatus =
+  | 'operational'
+  | 'degraded'
+  | 'partial_outage'
+  | 'major_outage'
+  | 'pending'
+  | 'empty';
 
 export interface PublicDailyBar {
   day: string;
@@ -127,6 +133,8 @@ export function computeOverallStatus(
   const downCount = active.filter((m) => m.currentStatus === 'down').length;
   if (downCount === active.length) return 'major_outage';
   if (downCount > 0) return 'partial_outage';
+  const degradedCount = active.filter((m) => m.currentStatus === 'degraded').length;
+  if (degradedCount > 0) return 'degraded';
   const upCount = active.filter((m) => m.currentStatus === 'up').length;
   if (upCount === 0) return 'pending';
   return 'operational';
@@ -136,6 +144,8 @@ export function overallStatusLabel(status: OverallStatus): string {
   switch (status) {
     case 'operational':
       return 'All systems operational';
+    case 'degraded':
+      return 'Degraded performance';
     case 'partial_outage':
       return 'Partial outage';
     case 'major_outage':

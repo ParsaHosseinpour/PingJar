@@ -237,3 +237,60 @@ export function maskWebhookUrl(rawUrl: string): string {
     return 'Configured webhook URL';
   }
 }
+
+export type SslExpiryStatus = 'ok' | 'warning' | 'expired';
+
+export interface SslExpiryInfo {
+  status: SslExpiryStatus;
+  daysRemaining: number;
+  expiresDateUtc: string;
+  label: string;
+  shortLabel: string;
+}
+
+const SSL_WARNING_THRESHOLD_DAYS = 14;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Classifies a stored TLS certificate expiration timestamp against the 14-day warning threshold.
+ */
+export function getSslExpiryInfo(
+  sslExpiresAt: string | null,
+  now: Date = new Date(),
+): SslExpiryInfo | null {
+  if (!sslExpiresAt) return null;
+  const expiresMs = Date.parse(sslExpiresAt);
+  if (!Number.isFinite(expiresMs)) return null;
+
+  const expiresDateUtc = new Date(expiresMs).toISOString().slice(0, 10);
+  const remainingMs = expiresMs - now.getTime();
+  if (remainingMs <= 0) {
+    return {
+      status: 'expired',
+      daysRemaining: 0,
+      expiresDateUtc,
+      label: `SSL expired (${expiresDateUtc})`,
+      shortLabel: 'SSL expired',
+    };
+  }
+
+  const daysRemaining = Math.floor(remainingMs / MS_PER_DAY);
+  if (remainingMs < SSL_WARNING_THRESHOLD_DAYS * MS_PER_DAY) {
+    const remainingText = daysRemaining < 1 ? '<1d' : `${daysRemaining}d`;
+    return {
+      status: 'warning',
+      daysRemaining,
+      expiresDateUtc,
+      label: `SSL expires in ${remainingText} (${expiresDateUtc})`,
+      shortLabel: `SSL ${remainingText}`,
+    };
+  }
+
+  return {
+    status: 'ok',
+    daysRemaining,
+    expiresDateUtc,
+    label: `SSL valid · ${daysRemaining}d left (${expiresDateUtc})`,
+    shortLabel: `SSL ${daysRemaining}d`,
+  };
+}
