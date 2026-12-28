@@ -1,0 +1,4 @@
+# Keep tests out of Vercel deployments (safety net for Hobby 12-function limit).
+api/**/*.test.ts
+api/**/*.test.js
+tests/

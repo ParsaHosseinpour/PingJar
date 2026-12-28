@@ -5,7 +5,7 @@ import {
   evaluateCheckAttempt,
   runWithRetry,
   truncateText,
-} from './state';
+} from '../../../api/_lib/state';
 
 describe('evaluateCheckAttempt', () => {
   it('marks matching expected status code as up', () => {

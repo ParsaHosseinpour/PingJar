@@ -6,8 +6,8 @@ import {
   verifyRunnerSecret,
   type CheckRunnerStore,
   type DueMonitorRecord,
-} from './_lib/check-runner';
-import { POST } from './run-checks';
+} from '../../api/_lib/check-runner';
+import { POST } from '../../api/run-checks';
 
 describe('verifyRunnerSecret', () => {
   it('accepts exact Bearer match and rejects missing, malformed, or wrong tokens', () => {

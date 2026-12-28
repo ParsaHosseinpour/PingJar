@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import type { PublicStatusStore } from './_lib/public-status';
-import { handleStatusMeta } from './status-meta';
+import type { PublicStatusStore } from '../../api/_lib/public-status';
+import { handleStatusMeta } from '../../api/status-meta';
 
 const TEMPLATE = `<!doctype html>
 <html lang="en">

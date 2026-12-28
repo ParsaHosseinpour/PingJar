@@ -5,8 +5,8 @@ import {
   isValidStatusSlug,
   type PublicStatusStore,
   type RawPublicMonitorRow,
-} from './_lib/public-status';
-import { handleGetStatus } from './status';
+} from '../../api/_lib/public-status';
+import { handleGetStatus } from '../../api/status';
 
 const NOW = new Date('2026-12-28T12:00:00.000Z');
 

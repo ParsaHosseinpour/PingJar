@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { SsrfError } from './ssrf';
-import { deliverAlert, formatAlertPayload, type AlertPayloadInput } from './alerts';
+import { SsrfError } from '../../../api/_lib/ssrf';
+import { deliverAlert, formatAlertPayload, type AlertPayloadInput } from '../../../api/_lib/alerts';
 
 const sampleDownInput: AlertPayloadInput = {
   event: 'monitor.down',

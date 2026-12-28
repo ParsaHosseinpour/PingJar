@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { handleDeleteAccount } from './account';
-import { handleCheckUrl } from './monitors/check-url';
-import { handleWebhookTest, type WebhookTestStore } from './webhooks/test';
+import { handleDeleteAccount } from '../../api/account';
+import { handleCheckUrl } from '../../api/monitors/check-url';
+import { handleWebhookTest, type WebhookTestStore } from '../../api/webhooks/test';
 
 const validUser = async () => ({ id: 'user-1', email: 'dev@example.com' });
 const authHeaders = {
