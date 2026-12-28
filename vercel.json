@@ -4,6 +4,9 @@
   "functions": {
     "api/prune-checks.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    },
+    "api/status-meta.ts": {
+      "includeFiles": "dist/index.html"
     }
   },
   "schedules": {
@@ -13,6 +16,10 @@
     }
   },
   "rewrites": [
+    {
+      "source": "/status/:slug",
+      "destination": "/api/status-meta?slug=:slug"
+    },
     {
       "source": "/((?!api/|assets/|robots\\.txt$|favicon\\.svg$).*)",
       "destination": "/index.html"

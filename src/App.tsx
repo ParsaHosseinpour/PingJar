@@ -7,7 +7,7 @@ import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { MonitorDetailPage } from './pages/MonitorDetailPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
+import { PublicStatusPage } from './pages/PublicStatusPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 export function App() {
@@ -42,16 +42,7 @@ export function App() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/status/:slug"
-              element={
-                <PlaceholderPage
-                  title="Public status page"
-                  milestone="Milestone 4"
-                  description="Shareable edge-cached status pages with 30-day uptime bars, current status, latency, and recent incidents arrive in M4."
-                />
-              }
-            />
+            <Route path="/status/:slug" element={<PublicStatusPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </BrowserRouter>
