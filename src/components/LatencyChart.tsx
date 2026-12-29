@@ -86,14 +86,14 @@ export function LatencyChart({ checks }: LatencyChartProps) {
                 y1={y}
                 x2={CHART_WIDTH - PAD_RIGHT}
                 y2={y}
-                stroke="#d8d8d2"
+                stroke="var(--color-line)"
                 strokeDasharray="3 3"
               />
               <text
                 x={PAD_LEFT - 8}
                 y={y + 4}
                 textAnchor="end"
-                fill="#6e6e68"
+                fill="var(--color-ink-subtle)"
                 fontSize="10"
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -106,7 +106,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
         {points.length > 1 && (
           <polyline
             fill="none"
-            stroke="#141413"
+            stroke="var(--color-ink)"
             strokeWidth="1.75"
             strokeLinejoin="round"
             strokeLinecap="round"
@@ -120,8 +120,8 @@ export function LatencyChart({ checks }: LatencyChartProps) {
             cx={point.x}
             cy={point.y}
             r="2.75"
-            fill={point.is_up ? '#16a34a' : '#dc2626'}
-            stroke="#ffffff"
+            fill={point.is_up ? 'var(--color-up)' : 'var(--color-down)'}
+            stroke="var(--color-surface)"
             strokeWidth="1"
           >
             <title>
@@ -134,7 +134,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
         <text
           x={PAD_LEFT}
           y={CHART_HEIGHT - 6}
-          fill="#6e6e68"
+          fill="var(--color-ink-subtle)"
           fontSize="10"
           fontFamily="JetBrains Mono, monospace"
         >
@@ -144,7 +144,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
           x={CHART_WIDTH - PAD_RIGHT}
           y={CHART_HEIGHT - 6}
           textAnchor="end"
-          fill="#6e6e68"
+          fill="var(--color-ink-subtle)"
           fontSize="10"
           fontFamily="JetBrains Mono, monospace"
         >

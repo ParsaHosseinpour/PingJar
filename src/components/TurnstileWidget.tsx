@@ -47,7 +47,7 @@ export function TurnstileWidget({ onTokenChange }: TurnstileWidgetProps) {
       }
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
-        theme: 'light',
+        theme: 'auto',
         callback: (token) => onTokenChange(token),
         'expired-callback': () => onTokenChange(null),
         'error-callback': () => onTokenChange(null),

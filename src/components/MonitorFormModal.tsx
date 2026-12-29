@@ -152,7 +152,7 @@ function MonitorFormDialog({
 
   return (
     <div
-      className="pj-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-ink/35 px-4 py-6"
+      className="pj-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-backdrop)] px-4 py-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="monitor-modal-title"

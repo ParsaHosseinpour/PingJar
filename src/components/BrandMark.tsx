@@ -17,8 +17,8 @@ export function BrandMark({ className = 'h-7 w-7' }: BrandMarkProps) {
         width="28"
         height="28"
         rx="5"
-        fill="#FFFFFF"
-        stroke="#141413"
+        fill="var(--color-surface)"
+        stroke="var(--color-ink)"
         strokeWidth="1.75"
       />
       <rect
@@ -27,8 +27,8 @@ export function BrandMark({ className = 'h-7 w-7' }: BrandMarkProps) {
         width="18"
         height="3.5"
         rx="1"
-        fill="#ECECE8"
-        stroke="#141413"
+        fill="var(--color-sunken)"
+        stroke="var(--color-ink)"
         strokeWidth="1.4"
       />
       <rect
@@ -37,18 +37,18 @@ export function BrandMark({ className = 'h-7 w-7' }: BrandMarkProps) {
         width="18"
         height="12"
         rx="1.5"
-        fill="#F7F7F5"
-        stroke="#141413"
+        fill="var(--color-canvas)"
+        stroke="var(--color-ink)"
         strokeWidth="1.4"
       />
       <path
         d="M9.5 19h3l1.6-3.4 2.1 6.2 1.6-2.8H22.5"
-        stroke="#141413"
+        stroke="var(--color-ink)"
         strokeWidth="1.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="22.5" cy="8.75" r="1.1" fill="#16A34A" />
+      <circle cx="22.5" cy="8.75" r="1.1" fill="var(--color-up)" />
     </svg>
   );
 }

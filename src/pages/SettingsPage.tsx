@@ -937,7 +937,7 @@ export function SettingsPage() {
                 idleLabel="Delete account"
                 loadingLabel="Deleting…"
                 successLabel="Deleted"
-                className="border-down bg-down text-surface hover:border-down-ink hover:bg-down-ink"
+                className="jar-btn-danger"
               />
             </form>
           </section>
