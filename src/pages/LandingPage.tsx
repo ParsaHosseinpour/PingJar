@@ -1,6 +1,7 @@
 import { ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
+import { FooterLinks } from '../components/FooterLinks';
 import { StatusPill } from '../components/StatusPill';
 
 const SAMPLE_BARS = Array.from({ length: 30 }, (_, index) => {
@@ -158,16 +159,9 @@ export function LandingPage() {
       </main>
 
       <footer className="border-t border-line">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-ink-subtle sm:px-6">
-          <p>PingJar · AGPL-3.0</p>
-          <a
-            href="https://github.com/ParsaHosseinpour/PingJar"
-            target="_blank"
-            rel="noreferrer"
-            className="font-mono transition-colors hover:text-ink"
-          >
-            Source on GitHub
-          </a>
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-6">
+          <p className="font-mono text-[11px] text-ink-subtle">PingJar</p>
+          <FooterLinks />
         </div>
       </footer>
     </div>

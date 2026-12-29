@@ -3,6 +3,7 @@ import { LogOut, Settings } from 'lucide-react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { BrandMark } from './BrandMark';
+import { FooterLinks } from './FooterLinks';
 import { OfflineBanner } from './OfflineBanner';
 
 interface AppShellProps {
@@ -87,7 +88,7 @@ export function AppShell({ children }: AppShellProps) {
       <footer className="border-t border-line">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4 font-mono text-[11px] text-ink-subtle sm:px-6">
           <span>Checks run every ~5 minutes · automatic retry</span>
-          <span>14d raw · 365d rollups · AGPL-3.0</span>
+          <FooterLinks />
         </div>
       </footer>
     </div>

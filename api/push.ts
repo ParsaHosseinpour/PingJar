@@ -158,7 +158,7 @@ export async function handlePushPost(
     }
 
     recentTestByUser.set(auth.user.id, nowMs);
-    const result = await sendPushBatch(subscriptions, buildTestPushPayload(), {
+    const result = await sendPushBatch(subscriptions, buildTestPushPayload(nowMs), {
       vapidConfig,
       sendNotification: deps.sendNotification,
       deleteByIds: (ids) => store.deleteSubscriptionsByIds(ids),

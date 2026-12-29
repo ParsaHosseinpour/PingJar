@@ -188,12 +188,14 @@ describe('push payloads', () => {
       tag: 'pingjar-monitor-mon-123',
     });
 
-    expect(buildTestPushPayload()).toEqual({
+    expect(buildTestPushPayload(123456)).toEqual({
       title: 'PingJar test alert',
       body: 'Phone push notifications are working.',
       url: '/settings',
-      tag: 'pingjar-test',
+      tag: 'pingjar-test-123456',
     });
+    expect(buildTestPushPayload(123456).tag).not.toBe(buildTestPushPayload(123457).tag);
+    expect(buildTestPushPayload().tag).toMatch(/^pingjar-test-\d+$/);
   });
 });
 
@@ -371,6 +373,9 @@ describe('/api/push handler', () => {
       errorStatusCodes: [410],
     });
     expect(sendNotification.mock.calls[0]?.[2]).toMatchObject({ TTL: 60, urgency: 'high' });
+    expect(JSON.parse(String(sendNotification.mock.calls[0]?.[1] ?? '{}'))).toMatchObject({
+      tag: 'pingjar-test-1000000',
+    });
     expect(store.deleteSubscriptionsByIds).toHaveBeenCalledWith(['s-dead']);
 
     const tooSoon = await handlePushPost(

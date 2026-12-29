@@ -170,12 +170,12 @@ export function buildMonitorPushPayload(input: PushMonitorInput): PushPayload {
   };
 }
 
-export function buildTestPushPayload(): PushPayload {
+export function buildTestPushPayload(nowMs: number = Date.now()): PushPayload {
   return {
     title: 'PingJar test alert',
     body: 'Phone push notifications are working.',
     url: '/settings',
-    tag: 'pingjar-test',
+    tag: `pingjar-test-${nowMs}`,
   };
 }
 
