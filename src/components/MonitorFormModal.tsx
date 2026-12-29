@@ -82,7 +82,7 @@ function MonitorFormDialog({
     }
     setUrl(normalized);
 
-    setUrlCheck({ phase: 'loading', message: 'Checking URL safety…' });
+    setUrlCheck({ phase: 'loading', message: 'Testing URL…' });
     try {
       const response = await fetch('/api/monitors/check-url', {
         method: 'POST',
@@ -110,7 +110,7 @@ function MonitorFormDialog({
         });
       }
     } catch {
-      setUrlCheck({ phase: 'error', message: 'Could not reach safety check right now.' });
+      setUrlCheck({ phase: 'error', message: 'Could not test URL right now.' });
     }
   };
 
@@ -164,15 +164,10 @@ function MonitorFormDialog({
         className="pj-modal-in jar-card-active max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6"
         style={{ transformOrigin: triggerOrigin }}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line pb-3.5">
-          <div className="min-w-0">
-            <h2 id="monitor-modal-title" className="text-lg font-semibold tracking-tight">
-              {initialMonitor ? 'Edit monitor' : 'Add monitor'}
-            </h2>
-            <p className="mt-0.5 text-xs text-ink-muted">
-              Enter any website or API URL. We&apos;ll add https:// automatically if needed.
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-4 border-b border-line pb-3">
+          <h2 id="monitor-modal-title" className="min-w-0 text-lg font-semibold tracking-tight">
+            {initialMonitor ? 'Edit monitor' : 'Add monitor'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -265,7 +260,6 @@ function MonitorFormDialog({
                 if (!next) setShowUrlPublicly(false);
               }}
               label="Show on public status page"
-              description="Shares name, status, uptime bars, and response time on your /status page."
             />
           </div>
 
@@ -350,8 +344,7 @@ function MonitorFormDialog({
                     className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-xs text-ink transition-colors focus:border-ink focus:outline-none"
                   />
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    Checks the first 64 KB of the response (case-insensitive), e.g.{' '}
-                    <code className="font-mono text-ink">ok</code> for JSON health endpoints.
+                    Case-insensitive match, e.g. <code className="font-mono text-ink">ok</code>.
                   </p>
                 </div>
 
@@ -362,7 +355,6 @@ function MonitorFormDialog({
                       checked={showUrlPublicly}
                       onChange={setShowUrlPublicly}
                       label="Show domain only (hide page path)"
-                      description="Hide the rest of the URL so only the domain appears on your public status page."
                     />
                   </div>
                 )}
@@ -374,7 +366,6 @@ function MonitorFormDialog({
                       checked={isPaused}
                       onChange={setIsPaused}
                       label="Pause checks"
-                      description="Temporarily stop checking without opening or closing incidents."
                     />
                   </div>
                 )}

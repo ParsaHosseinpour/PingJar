@@ -7,11 +7,7 @@ export function PrivacyPage() {
   }, []);
 
   return (
-    <LegalLayout
-      title="Privacy Policy"
-      updatedAt="December 29, 2026"
-      summary="PingJar stores only what is needed to run your uptime checks, show your opted-in status page, and deliver outage alerts. No ads, no trackers, no data resale."
-    >
+    <LegalLayout title="Privacy Policy" updatedAt="December 29, 2026">
       <section className="py-5 sm:py-6">
         <h2 className="text-sm font-semibold tracking-tight text-ink">1. Data collected</h2>
         <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-muted">

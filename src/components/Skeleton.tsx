@@ -55,11 +55,10 @@ export function MonitorDetailSkeleton() {
 
 export function SettingsSkeleton() {
   return (
-    <div className="mt-6 space-y-5" aria-busy="true" aria-label="Loading settings">
+    <div className="mt-5 space-y-5" aria-busy="true" aria-label="Loading settings">
       {[0, 1].map((idx) => (
         <div key={idx} className="jar-card space-y-4 p-5 sm:p-6">
           <div className="pj-skeleton h-5 w-40" />
-          <div className="pj-skeleton h-3.5 w-72 max-w-full" />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="pj-skeleton h-9 w-full" />
             <div className="pj-skeleton h-9 w-full" />

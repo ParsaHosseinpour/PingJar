@@ -276,12 +276,7 @@ export function DashboardPage() {
   return (
     <AppShell>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Monitors</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            Checks run every ~5 minutes · automatic retry.
-          </p>
-        </div>
+        <h1 className="min-w-0 text-2xl font-semibold tracking-tight text-ink">Monitors</h1>
         {(loading || monitors.length > 0) && (
           <button
             type="button"
@@ -295,7 +290,7 @@ export function DashboardPage() {
       </div>
 
       {/* Summary strip */}
-      <section className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Summary">
+      <section className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Summary">
         {[
           { label: 'Total', value: summary.total, tone: 'text-ink', note: null as string | null },
           {
@@ -387,7 +382,7 @@ export function DashboardPage() {
           <div className="pj-fade-in jar-card flex flex-col items-center px-6 py-12 text-center">
             <h2 className="text-base font-semibold text-ink">No monitors yet</h2>
             <p className="mt-1.5 max-w-md text-sm text-ink-muted">
-              Add your first HTTP(S) endpoint to start tracking uptime, latency, and incidents.
+              Add a URL to start monitoring.
             </p>
             <button
               type="button"
@@ -395,7 +390,7 @@ export function DashboardPage() {
               className="jar-btn jar-btn-primary mt-5 px-4 py-2 text-sm"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Add your first monitor
+              Add monitor
             </button>
           </div>
         ) : (
@@ -485,7 +480,7 @@ export function DashboardPage() {
 
                   {monitor.current_status === 'degraded' && (
                     <p className="mt-3 break-words rounded-[4px] border border-degraded/40 bg-degraded-tint px-2.5 py-1.5 font-mono text-[11px] text-degraded-ink">
-                      1 failed check — waiting for a second before alerting
+                      1 failed check — confirming before alerting
                       {monitor.last_error ? ` (${monitor.last_error})` : ''}.
                     </p>
                   )}

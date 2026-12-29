@@ -329,7 +329,7 @@ export function MonitorDetailPage() {
               role="status"
               className="rounded-[5px] border border-degraded/40 bg-degraded-tint px-4 py-2.5 text-xs text-degraded-ink"
             >
-              Last check failed (1 of 2 before an incident opens)
+              1 failed check — confirming before alerting
               {monitor.last_error ? `: ${monitor.last_error}` : '.'}
             </div>
           )}
@@ -357,7 +357,7 @@ export function MonitorDetailPage() {
             {[
               { label: '30d uptime', value: uptime30d !== null ? `${uptime30d.toFixed(2)}%` : '—' },
               { label: 'Latest latency', value: formatLatency(monitor.last_latency_ms) },
-              { label: 'Avg (14d raw)', value: formatLatency(avgLatency) },
+              { label: 'Avg (14d)', value: formatLatency(avgLatency) },
               {
                 label: 'Expect / timeout',
                 value: `${monitor.expected_status} · ${monitor.timeout_ms}ms`,
@@ -377,13 +377,13 @@ export function MonitorDetailPage() {
 
           {/* 30-day rollup bar */}
           <section className="jar-card min-w-0 p-4 sm:p-5">
-            <h2 className="mb-3 text-sm font-semibold text-ink">Uptime history (30 days)</h2>
+            <h2 className="mb-3 text-sm font-semibold text-ink">Uptime (30 days)</h2>
             <UptimeBar30d bars={bars30d} overallUptimePct={uptime30d} />
           </section>
 
-          {/* 14-day raw latency chart */}
+          {/* 14-day latency chart */}
           <section className="jar-card min-w-0 p-4 sm:p-5">
-            <h2 className="mb-3 text-sm font-semibold text-ink">Latency (last 14 days raw)</h2>
+            <h2 className="mb-3 text-sm font-semibold text-ink">Latency (14 days)</h2>
             <LatencyChart checks={checks} />
           </section>
 
@@ -391,7 +391,7 @@ export function MonitorDetailPage() {
           <section className="jar-card min-w-0 p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-ink">Incident log</h2>
             {incidents.length === 0 ? (
-              <p className="mt-2 text-sm text-ink-muted">No incidents recorded for this monitor.</p>
+              <p className="mt-2 text-sm text-ink-muted">No incidents yet.</p>
             ) : (
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full min-w-[520px] border-collapse text-left text-xs">
@@ -431,11 +431,9 @@ export function MonitorDetailPage() {
 
           {/* Recent checks table */}
           <section className="jar-card min-w-0 p-4 sm:p-5">
-            <h2 className="text-sm font-semibold text-ink">Recent checks (latest 50)</h2>
+            <h2 className="text-sm font-semibold text-ink">Recent checks</h2>
             {checks.length === 0 ? (
-              <p className="mt-2 text-sm text-ink-muted">
-                No checks yet. Checks run every ~5 minutes · automatic retry.
-              </p>
+              <p className="mt-2 text-sm text-ink-muted">No checks yet.</p>
             ) : (
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full min-w-[540px] border-collapse text-left text-xs">

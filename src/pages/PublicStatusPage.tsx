@@ -165,8 +165,8 @@ export function PublicStatusPage() {
             Status page not found
           </h1>
           <p className="mt-2 break-words text-sm leading-relaxed text-ink-muted">
-            The status page <code className="break-all font-mono text-xs text-ink">/status/{slug}</code>{' '}
-            does not exist or is currently disabled.
+            <code className="break-all font-mono text-xs text-ink">/status/{slug}</code> isn&apos;t
+            available.
           </p>
           <Link to="/" className="jar-btn jar-btn-surface mt-6 px-4 py-2 text-sm">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -182,9 +182,7 @@ export function PublicStatusPage() {
       <main className="flex min-h-screen w-full items-center justify-center overflow-x-clip bg-canvas px-4 py-12 sm:px-6">
         <section role="alert" className="jar-card w-full max-w-md min-w-0 p-5 sm:p-6">
           <h1 className="text-lg font-semibold tracking-tight text-ink">Could not load status</h1>
-          <p className="mt-2 text-sm text-ink-muted">
-            Something interrupted fetching the latest status snapshot. Try refreshing.
-          </p>
+          <p className="mt-2 text-sm text-ink-muted">Unable to load the latest status.</p>
           <button
             type="button"
             onClick={() => void handleRefresh()}
@@ -249,7 +247,7 @@ export function PublicStatusPage() {
         <section aria-label="Services" className="space-y-4">
           {data.monitors.length === 0 ? (
             <div className="jar-card p-6 text-center text-sm text-ink-muted">
-              No monitors are currently published on this status page.
+              No public monitors yet.
             </div>
           ) : (
             data.monitors.map((monitor) => (
@@ -294,11 +292,9 @@ export function PublicStatusPage() {
 
         {/* Recent incidents */}
         <section className="jar-card min-w-0 p-4 sm:p-5">
-          <h2 className="text-sm font-semibold text-ink">Recent incidents (30 days)</h2>
+          <h2 className="text-sm font-semibold text-ink">Recent incidents</h2>
           {data.incidents.length === 0 ? (
-            <p className="mt-2 text-sm text-ink-muted">
-              No incidents recorded in the last 30 days.
-            </p>
+            <p className="mt-2 text-sm text-ink-muted">No incidents in the last 30 days.</p>
           ) : (
             <ul className="mt-3 divide-y divide-line">
               {data.incidents.map((incident) => (

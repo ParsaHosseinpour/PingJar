@@ -51,8 +51,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             Something broke in the interface
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-            Your monitors and scheduled checks keep running independently of this browser tab.
-            Try reloading the page.
+            Monitoring keeps running in the background. Try reloading.
           </p>
           {this.state.errorMessage && (
             <pre className="mt-4 overflow-x-auto rounded-[5px] border border-line bg-sunken px-3 py-2 font-mono text-xs text-ink">

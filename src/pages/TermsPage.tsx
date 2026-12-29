@@ -7,11 +7,7 @@ export function TermsPage() {
   }, []);
 
   return (
-    <LegalLayout
-      title="Terms of Service"
-      updatedAt="December 29, 2026"
-      summary="Plain-language terms for using PingJar. Monitor only endpoints you control, treat alerts as best-effort, and respect the open-source license."
-    >
+    <LegalLayout title="Terms of Service" updatedAt="December 29, 2026">
       <section className="py-5 sm:py-6">
         <h2 className="text-sm font-semibold tracking-tight text-ink">1. Acceptable use</h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-muted">

@@ -26,7 +26,7 @@ export function LatencyChart({ checks }: LatencyChartProps) {
   if (ordered.length === 0) {
     return (
       <div className="flex h-36 items-center justify-center rounded-[5px] border border-dashed border-line bg-canvas px-4 text-center text-sm text-ink-muted">
-        No latency samples yet. Once checks run, raw response times appear here.
+        No latency data yet.
       </div>
     );
   }

@@ -292,7 +292,7 @@ export function SettingsPage() {
       }
     } catch {
       setTestState({ key, phase: 'error' });
-      setChannelMsg({ kind: 'err', text: 'Could not reach /api/webhooks/test.' });
+      setChannelMsg({ kind: 'err', text: 'Could not send test alert.' });
     }
   };
 
@@ -337,27 +337,16 @@ export function SettingsPage() {
 
   return (
     <AppShell>
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">Settings &amp; alerts</h1>
-        <p className="mt-0.5 text-sm text-ink-muted">
-          Configure your shareable status page, webhook alert channels, and account.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold tracking-tight text-ink">Settings &amp; alerts</h1>
 
       {loading ? (
         <SettingsSkeleton />
       ) : (
-        <div className="pj-fade-in mt-6 space-y-5">
+        <div className="pj-fade-in mt-5 space-y-5">
           {/* Status page settings */}
           <section className="jar-card min-w-0 p-5 sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-ink">Public status page</h2>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  One shareable URL showing only monitors marked public. Emails, user IDs, and
-                  webhooks are never exposed.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+              <h2 className="min-w-0 text-base font-semibold text-ink">Public status page</h2>
               {slug && isEnabled && (
                 <Link
                   to={`/status/${slug}`}
@@ -454,7 +443,6 @@ export function SettingsPage() {
                     setPageSavePhase('idle');
                   }}
                   label="Enable public status page"
-                  description="When disabled, /status/:slug returns 404 with noindex headers."
                 />
               </div>
 
@@ -468,18 +456,13 @@ export function SettingsPage() {
             </form>
 
             {slug && isEnabled && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-ink">Share &amp; README badge</p>
-                  <p className="mt-0.5 text-[11px] text-ink-muted">
-                    Link your live status page or embed an SVG badge in your README.
-                  </p>
-                </div>
+              <div className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs font-medium text-ink">Share &amp; README badge</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleCopyShare('url')}
-                    className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                    className="jar-btn jar-btn-surface whitespace-nowrap px-3 py-1.5 text-xs"
                   >
                     {copiedKey === 'url' ? (
                       <>
@@ -496,7 +479,7 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => void handleCopyShare('badge')}
-                    className="jar-btn jar-btn-surface px-3 py-1.5 text-xs"
+                    className="jar-btn jar-btn-surface whitespace-nowrap px-3 py-1.5 text-xs"
                   >
                     {copiedKey === 'badge' ? (
                       <>
@@ -517,12 +500,8 @@ export function SettingsPage() {
 
           {/* Alert channels */}
           <section className="jar-card min-w-0 p-5 sm:p-6">
-            <div className="border-b border-line pb-3.5">
+            <div className="border-b border-line pb-3">
               <h2 className="text-base font-semibold text-ink">Webhook alert channels</h2>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Sent on confirmed down and recovery. Guarded by the same SSRF rules (0 redirects,
-                ports 80/443 only).
-              </p>
             </div>
 
             {channelMsg && (
@@ -543,16 +522,18 @@ export function SettingsPage() {
                 {channels.map((ch) => (
                   <li
                     key={ch.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                    className="flex flex-col gap-2.5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 sm:flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="font-medium text-ink">{ch.name}</strong>
-                        <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                        <strong className="min-w-0 truncate font-medium text-ink">{ch.name}</strong>
+                        <span className="shrink-0 rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                           {CHANNEL_TYPE_LABELS[ch.channel_type]}
                         </span>
                         {!ch.is_enabled && (
-                          <span className="font-mono text-[10px] text-ink-subtle">(disabled)</span>
+                          <span className="shrink-0 font-mono text-[10px] text-ink-subtle">
+                            (disabled)
+                          </span>
                         )}
                       </div>
                       <p className="mt-0.5 truncate font-mono text-xs text-ink-muted">
@@ -565,7 +546,7 @@ export function SettingsPage() {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-nowrap items-center gap-1.5 sm:shrink-0">
                       <MorphButton
                         type="button"
                         variant="surface"
@@ -723,14 +704,8 @@ export function SettingsPage() {
 
           {/* Phone push alerts */}
           <section className="jar-card min-w-0 p-5 sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3.5">
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-ink">Phone push alerts</h2>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Native browser notifications on confirmed outages and recovery. No extra apps or
-                  webhooks required.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+              <h2 className="min-w-0 text-base font-semibold text-ink">Phone push alerts</h2>
               {push.status === 'enabled' && (
                 <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-line bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-up-ink">
                   <span className="h-1.5 w-1.5 rounded-full bg-up" aria-hidden="true" />
@@ -755,20 +730,18 @@ export function SettingsPage() {
             <div className="mt-4">
               {push.status === 'unsupported' ? (
                 <p className="text-xs leading-relaxed text-ink-muted">
-                  This browser does not support Web Push notifications here. On iPhone or iPad,
-                  install PingJar to your Home Screen first (Share → Add to Home Screen), then open
-                  it from there to enable alerts.
+                  Push isn&apos;t supported here. On iPhone or iPad, add PingJar to your Home Screen
+                  (Share → Add to Home Screen) and open it from there.
                 </p>
               ) : push.status === 'unconfigured' ? (
                 <p className="text-xs leading-relaxed text-ink-muted">
-                  Push notifications aren&apos;t connected on this deployment yet.
+                  Push isn&apos;t enabled on this deployment.
                 </p>
               ) : push.status === 'denied' ? (
                 <div className="flex items-start gap-2.5 text-xs leading-relaxed text-ink-muted">
                   <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle" aria-hidden="true" />
                   <p>
-                    Notifications are blocked for PingJar. Re-enable notifications in your browser
-                    or device site settings, then reload this page.
+                    Notifications are blocked. Re-enable them in browser settings, then reload.
                   </p>
                 </div>
               ) : push.status === 'loading' ? (
@@ -845,13 +818,7 @@ export function SettingsPage() {
             <section className="jar-card px-5 py-4 sm:px-6">
               {canInstall ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-sm font-semibold text-ink">Install app</h2>
-                    <p className="mt-0.5 text-xs text-ink-muted">
-                      Add PingJar to your home screen or dock for quick access. Live status always
-                      loads from the network.
-                    </p>
-                  </div>
+                  <h2 className="min-w-0 text-sm font-semibold text-ink">Install app</h2>
                   <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
@@ -876,11 +843,7 @@ export function SettingsPage() {
                   <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
                   <div className="min-w-0 space-y-1.5">
                     <h2 className="text-sm font-semibold text-ink">Install app</h2>
-                    <p className="text-xs text-ink-muted">
-                      Add PingJar to your home screen for quick access. Live status always loads
-                      from the network.
-                    </p>
-                    <ul className="space-y-1 pt-0.5 text-xs text-ink-muted">
+                    <ul className="space-y-1 text-xs text-ink-muted">
                       <li>
                         <strong className="font-medium text-ink">Android / Chrome:</strong> Tap the
                         3-dot menu (⋮) → Install app or Add to Home screen
@@ -900,8 +863,7 @@ export function SettingsPage() {
           <section className="rounded-[6px] border border-down/35 bg-down-tint/50 p-5 sm:p-6">
             <h2 className="text-base font-semibold text-down-ink">Danger zone</h2>
             <p className="mt-1 text-sm text-ink-muted">
-              Permanently delete your account, status page, monitors, check history, rollups,
-              incidents, and alert channels. This cannot be undone.
+              Permanently delete your account and all data.
             </p>
 
             {deleteError && (

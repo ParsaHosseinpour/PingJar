@@ -166,22 +166,16 @@ export function LoginPage() {
               <h1 className="text-base font-semibold leading-tight tracking-tight text-ink">
                 PingJar
               </h1>
-              <p className="truncate text-xs text-ink-muted">
-                {isPasswordRecovery
-                  ? 'Set a new password'
-                  : mode === 'signin'
-                    ? 'Sign in to your monitors'
-                    : mode === 'signup'
-                      ? 'Create a free account'
-                      : 'Reset your password'}
-              </p>
+              {isPasswordRecovery && (
+                <p className="truncate text-xs text-ink-muted">Set a new password</p>
+              )}
             </div>
           </div>
 
           {!isConfigured && (
             <div
               role="alert"
-              className="mt-5 rounded-[5px] border border-line bg-sunken px-3 py-2.5 text-xs leading-relaxed text-ink"
+              className="mt-4 rounded-[5px] border border-line bg-sunken px-3 py-2.5 text-xs leading-relaxed text-ink"
             >
               {import.meta.env.DEV ? (
                 <>
@@ -192,10 +186,7 @@ export function LoginPage() {
                   project.
                 </>
               ) : (
-                <>
-                  <strong>Auth isn&apos;t connected yet.</strong> Sign-in will be available once
-                  this deployment is connected.
-                </>
+                <strong>Auth isn&apos;t connected yet.</strong>
               )}
             </div>
           )}

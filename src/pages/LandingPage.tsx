@@ -14,17 +14,17 @@ const SPECS = [
   {
     index: '01',
     title: '5-min checks',
-    body: 'Checks run every ~5 minutes · automatic retry before opening an incident. Actual check timestamps are always shown.',
+    body: 'Every ~5 minutes with automatic retry before opening an incident.',
   },
   {
     index: '02',
     title: 'Public status page',
-    body: 'Share a clean /status/you link with 30-day uptime bars and recent incidents. Get alerted on downtime and recovery via Discord, Slack, or any JSON webhook.',
+    body: 'Share /status/you with 30-day uptime bars and incidents. Alerts via Discord, Slack, webhooks, or browser push.',
   },
   {
     index: '03',
     title: 'Self-contained & safe',
-    body: 'Outbound checks and webhooks are SSRF-guarded on ports 80 and 443. Your data stays behind strict Supabase RLS, and the whole thing is open-source under AGPL-3.0.',
+    body: 'Your monitors stay private unless you publish them. Open-source under AGPL-3.0.',
   },
 ];
 
@@ -58,8 +58,7 @@ export function LandingPage() {
               Know when your app goes down. Pay $0.
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-relaxed text-ink-muted sm:text-base">
-              Simple HTTP checks, incident logs, webhook alerts, and a shareable status page.
-              Runs free on Vercel and Supabase.
+              HTTP checks, outage alerts, and a shareable status page.
             </p>
 
             <div className="mt-7 flex flex-row flex-wrap items-center gap-4">
@@ -83,7 +82,7 @@ export function LandingPage() {
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
               <div className="min-w-0 flex-1">
                 <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
-                  Sample telemetry
+                  Sample status
                 </p>
                 <p className="mt-0.5 truncate font-mono text-[13px] font-semibold text-ink sm:text-sm">
                   my-app.example/api/health
