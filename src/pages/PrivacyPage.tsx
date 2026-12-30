@@ -46,9 +46,6 @@ export function PrivacyPage() {
         <h2 className="text-sm font-semibold tracking-tight text-ink">
           2. Sub-processors &amp; infrastructure
         </h2>
-        <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-          PingJar relies on the following services to operate:
-        </p>
         <ul className="mt-2.5 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-muted">
           <li>
             <strong className="font-medium text-ink">Vercel:</strong> Frontend hosting and

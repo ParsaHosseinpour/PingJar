@@ -14,7 +14,7 @@ const SPECS = [
   {
     index: '01',
     title: '5-min checks',
-    body: 'Every ~5 minutes with automatic retry before opening an incident.',
+    body: 'Automatic retry before opening an incident.',
   },
   {
     index: '02',

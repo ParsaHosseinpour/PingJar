@@ -178,7 +178,7 @@ function MonitorFormDialog({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
           {error && (
             <div
               role="alert"
@@ -343,9 +343,7 @@ function MonitorFormDialog({
                     placeholder="ok"
                     className="mt-1.5 w-full rounded-[5px] border border-line bg-surface px-3 py-2 font-mono text-xs text-ink transition-colors focus:border-ink focus:outline-none"
                   />
-                  <p className="mt-1 text-[11px] text-ink-muted">
-                    Case-insensitive match, e.g. <code className="font-mono text-ink">ok</code>.
-                  </p>
+                  <p className="mt-1 text-[11px] text-ink-muted">Case-insensitive match.</p>
                 </div>
 
                 {isPublic && (

@@ -535,7 +535,7 @@ export function SettingsPage() {
                     className="flex flex-col gap-2.5 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                   >
                     <div className="min-w-0 sm:flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
                         <strong className="min-w-0 truncate font-medium text-ink">{ch.name}</strong>
                         <span className="shrink-0 rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                           {CHANNEL_TYPE_LABELS[ch.channel_type]}
@@ -599,7 +599,7 @@ export function SettingsPage() {
 
             <form
               onSubmit={(e) => void handleSaveChannel(e)}
-              className="mt-5 space-y-4 rounded-[5px] border border-line bg-canvas p-4"
+              className="mt-4 space-y-4 rounded-[5px] border border-line bg-canvas p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-ink">

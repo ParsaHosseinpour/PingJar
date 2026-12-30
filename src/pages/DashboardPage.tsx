@@ -394,15 +394,12 @@ export function DashboardPage() {
         {loading ? (
           <DashboardSkeleton />
         ) : monitors.length === 0 ? (
-          <div className="pj-fade-in jar-card flex flex-col items-center px-6 py-12 text-center">
+          <div className="pj-fade-in jar-card flex flex-col items-center px-6 py-10 text-center">
             <h2 className="text-base font-semibold text-ink">No monitors yet</h2>
-            <p className="mt-1.5 max-w-md text-sm text-ink-muted">
-              Add a URL to start monitoring.
-            </p>
             <button
               type="button"
               onClick={(e) => openModal(null, e)}
-              className="jar-btn jar-btn-primary mt-5 px-4 py-2 text-sm"
+              className="jar-btn jar-btn-primary mt-4 px-4 py-2 text-sm"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               Add monitor

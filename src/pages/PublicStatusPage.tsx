@@ -182,11 +182,10 @@ export function PublicStatusPage() {
       <main className="flex min-h-screen w-full items-center justify-center overflow-x-clip bg-canvas px-4 py-12 sm:px-6">
         <section role="alert" className="jar-card w-full max-w-md min-w-0 p-5 sm:p-6">
           <h1 className="text-lg font-semibold tracking-tight text-ink">Could not load status</h1>
-          <p className="mt-2 text-sm text-ink-muted">Unable to load the latest status.</p>
           <button
             type="button"
             onClick={() => void handleRefresh()}
-            className="jar-btn jar-btn-primary mt-5 px-4 py-2 text-sm"
+            className="jar-btn jar-btn-primary mt-4 px-4 py-2 text-sm"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Retry
