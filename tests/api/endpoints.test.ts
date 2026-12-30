@@ -46,7 +46,7 @@ describe('POST /api/monitors/check-url', () => {
     expect(body).not.toHaveProperty('pinned');
   });
 
-  it('reports SSRF rejections cleanly with ok: false', async () => {
+  it('reports SSRF rejections cleanly with ok: false and redacts exact IPs', async () => {
     const res = await handleCheckUrl(
       new Request('https://pingjar.example/api/monitors/check-url', {
         method: 'POST',
@@ -56,9 +56,27 @@ describe('POST /api/monitors/check-url', () => {
       { getUser: validUser },
     );
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; code: string };
+    const body = (await res.json()) as { ok: boolean; code: string; error: string };
     expect(body.ok).toBe(false);
     expect(body.code).toBe('BLOCKED_IP');
+    expect(body.error).not.toContain('169.254.169.254');
+
+    const dnsBlocked = await handleCheckUrl(
+      new Request('https://pingjar.example/api/monitors/check-url', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ url: 'https://internal.example.com/' }),
+      }),
+      {
+        getUser: validUser,
+        ssrf: { lookup: async () => [{ address: '10.0.0.99', family: 4 }] },
+      },
+    );
+    expect(dnsBlocked.status).toBe(200);
+    const dnsBody = (await dnsBlocked.json()) as { ok: boolean; code: string; error: string };
+    expect(dnsBody.ok).toBe(false);
+    expect(dnsBody.code).toBe('BLOCKED_IP');
+    expect(dnsBody.error).not.toContain('10.0.0.99');
   });
 });
 

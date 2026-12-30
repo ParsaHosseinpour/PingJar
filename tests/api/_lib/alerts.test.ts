@@ -27,12 +27,14 @@ const sampleDownInput: AlertPayloadInput = {
 };
 
 describe('formatAlertPayload', () => {
-  it('formats Discord embed payload with red color for down and green for recovery', () => {
+  it('formats Discord embed payload with red color, green recovery, and allowed_mentions disabled', () => {
     const down = formatAlertPayload('discord', sampleDownInput) as {
       content: string;
+      allowed_mentions: { parse: string[] };
       embeds: Array<{ title: string; color: number; timestamp: string }>;
     };
     expect(down.content).toBe('DOWN: Acme API');
+    expect(down.allowed_mentions).toEqual({ parse: [] });
     expect(down.embeds[0]?.color).toBe(0xb91c1c);
     expect(down.embeds[0]?.timestamp).toBe('2026-12-28T02:00:00.000Z');
 
@@ -41,19 +43,34 @@ describe('formatAlertPayload', () => {
       event: 'monitor.up',
       check: { ...sampleDownInput.check, statusCode: 200, error: null },
       incident: { ...sampleDownInput.incident!, summary: 'Recovered (HTTP 200)' },
-    }) as { content: string; embeds: Array<{ color: number }> };
+    }) as { content: string; allowed_mentions: { parse: string[] }; embeds: Array<{ color: number }> };
     expect(up.content).toBe('RECOVERED: Acme API');
+    expect(up.allowed_mentions).toEqual({ parse: [] });
     expect(up.embeds[0]?.color).toBe(0x15803d);
   });
 
-  it('formats Slack block kit payload with fallback text', () => {
-    const slack = formatAlertPayload('slack', sampleDownInput) as {
+  it('formats Slack block kit payload and escapes &, <, > in mrkdwn fields', () => {
+    const slack = formatAlertPayload('slack', {
+      ...sampleDownInput,
+      monitor: {
+        ...sampleDownInput.monitor,
+        name: 'API & Web <!channel>',
+        url: 'https://api.acme.example/health?a=1&b=2<x>',
+      },
+      incident: {
+        ...sampleDownInput.incident!,
+        summary: 'Error <script> & >500',
+      },
+    }) as {
       text: string;
-      blocks: Array<{ type: string; fields: Array<{ text: string }> }>;
+      blocks: Array<{ type: string; text: { text: string }; fields: Array<{ text: string }> }>;
     };
-    expect(slack.text).toContain('DOWN: Acme API');
+    expect(slack.text).toContain('API &amp; Web &lt;!channel&gt;');
+    expect(slack.text).not.toContain('<!channel>');
     expect(slack.blocks[0]?.type).toBe('section');
+    expect(slack.blocks[0]?.text.text).toContain('Error &lt;script&gt; &amp; &gt;500');
     expect(slack.blocks[0]?.fields).toHaveLength(4);
+    expect(slack.blocks[0]?.fields[0]?.text).toContain('a=1&amp;b=2&lt;x&gt;');
   });
 
   it('formats structured generic JSON payload including incident details', () => {

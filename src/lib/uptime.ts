@@ -75,9 +75,8 @@ export function buildLast24hBuckets(
 }
 
 /**
- * Builds 30 UTC daily uptime bars merging daily rollups with live raw checks.
- * When raw checks exist for a UTC day, that day is computed directly from raw checks
- * so partial today/recent days are always live without double-counting against rollups.
+ * Builds 30 UTC daily uptime bars using daily rollups for all completed past UTC days
+ * and raw checks exclusively for today's live UTC day so partial slices never overwrite rollups.
  */
 export function buildLast30dBars(
   rollups: readonly MonitorDailyRollupRecord[],
@@ -89,12 +88,16 @@ export function buildLast30dBars(
     rollupByDay.set(rollup.day.slice(0, 10), rollup);
   }
 
+  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const todayDay = new Date(todayStart).toISOString().slice(0, 10);
+
   const rawByDay = new Map<
     string,
     { total: number; up: number; latencySum: number; latencyCount: number }
   >();
   for (const check of checks) {
     const day = toUtcDayKey(check.checked_at);
+    if (day !== todayDay) continue;
     const bucket = rawByDay.get(day) ?? { total: 0, up: 0, latencySum: 0, latencyCount: 0 };
     bucket.total += 1;
     if (check.is_up) bucket.up += 1;
@@ -105,24 +108,25 @@ export function buildLast30dBars(
     rawByDay.set(day, bucket);
   }
 
-  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const dayMs = 24 * 60 * 60 * 1000;
   const bars: DailyUptimeBar[] = [];
 
   for (let i = 29; i >= 0; i -= 1) {
     const day = new Date(todayStart - i * dayMs).toISOString().slice(0, 10);
-    const raw = rawByDay.get(day);
-    if (raw && raw.total > 0) {
-      bars.push({
-        day,
-        state: classifyUptimeState(raw.total, raw.up),
-        totalChecks: raw.total,
-        upChecks: raw.up,
-        uptimePct: Math.round((raw.up / raw.total) * 10000) / 100,
-        avgLatencyMs:
-          raw.latencyCount > 0 ? Math.round(raw.latencySum / raw.latencyCount) : null,
-      });
-      continue;
+    if (day === todayDay) {
+      const raw = rawByDay.get(day);
+      if (raw && raw.total > 0) {
+        bars.push({
+          day,
+          state: classifyUptimeState(raw.total, raw.up),
+          totalChecks: raw.total,
+          upChecks: raw.up,
+          uptimePct: Math.round((raw.up / raw.total) * 10000) / 100,
+          avgLatencyMs:
+            raw.latencyCount > 0 ? Math.round(raw.latencySum / raw.latencyCount) : null,
+        });
+        continue;
+      }
     }
 
     const rollup = rollupByDay.get(day);

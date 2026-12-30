@@ -37,7 +37,7 @@ export type LookupFn = (hostname: string) => Promise<DnsAddress[]>;
 export interface SafeRequestOptions {
   method?: 'GET' | 'HEAD' | 'POST';
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Buffer | Uint8Array;
   timeoutMs?: number;
   maxRedirects?: number;
   drainBody?: boolean;
@@ -62,7 +62,7 @@ export interface SocketRequestOptions {
   path: string;
   method: string;
   headers: Record<string, string>;
-  body?: string;
+  body?: string | Buffer | Uint8Array;
   timeoutMs: number;
   pinnedAddress: string;
   pinnedFamily: 4 | 6;
@@ -81,6 +81,7 @@ export interface SsrfDeps {
   lookup?: LookupFn;
   sendSocketRequest?: (options: SocketRequestOptions) => Promise<RawSocketResponse>;
   now?: () => number;
+  dnsTimeoutMs?: number;
 }
 
 export interface ResolvedTarget {
@@ -97,6 +98,7 @@ interface CidrBlock {
 
 const MAX_URL_LENGTH = 2048;
 const DEFAULT_MAX_BODY_BYTES = 4096;
+const DEFAULT_DNS_TIMEOUT_MS = 5000;
 const SENSITIVE_CROSS_ORIGIN_HEADERS = new Set([
   'authorization',
   'proxy-authorization',
@@ -377,6 +379,7 @@ async function defaultLookup(hostname: string): Promise<DnsAddress[]> {
 export async function validateAndResolveUrl(
   rawUrl: string,
   deps: SsrfDeps = {},
+  options: { timeoutMs?: number } = {},
 ): Promise<ResolvedTarget> {
   const { url, hostname, port } = parseAndValidateUrl(rawUrl);
   const ipVersion = net.isIP(hostname);
@@ -387,11 +390,23 @@ export async function validateAndResolveUrl(
   }
 
   const lookup = deps.lookup ?? defaultLookup;
+  const timeoutMs = Math.max(1, options.timeoutMs ?? deps.dnsTimeoutMs ?? DEFAULT_DNS_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let addresses: DnsAddress[];
   try {
-    addresses = await lookup(hostname);
-  } catch {
+    addresses = await Promise.race([
+      lookup(hostname),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new SsrfError('TIMEOUT', `DNS lookup timed out after ${timeoutMs}ms.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (err) {
+    if (err instanceof SsrfError) throw err;
     throw new SsrfError('DNS_FAILED', `DNS resolution failed for ${hostname}.`);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 
   if (addresses.length === 0) {
@@ -491,7 +506,7 @@ function defaultSendSocketRequest(options: SocketRequestOptions): Promise<RawSoc
       }) as http.RequestOptions['lookup'],
       ...(options.protocol === 'https:'
         ? {
-            servername: options.hostname,
+            ...(net.isIP(options.hostname) === 0 ? { servername: options.hostname } : {}),
             rejectUnauthorized: true,
           }
         : {}),
@@ -618,7 +633,9 @@ export async function safeRequest(
       throw new SsrfError('TIMEOUT', `Timed out after ${timeoutMs}ms.`);
     }
 
-    const target = await validateAndResolveUrl(currentUrl, deps);
+    const target = await validateAndResolveUrl(currentUrl, deps, {
+      timeoutMs: Math.max(1, remainingMs),
+    });
     const requestHostname =
       target.pinned.family === 6 && target.url.hostname.startsWith('[')
         ? target.url.hostname.slice(1, -1)

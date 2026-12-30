@@ -4,10 +4,13 @@ import {
   buildTestPushPayload,
   createSupabasePushStore,
   getVapidConfig,
+  PushLimitError,
+  PushOwnershipError,
   pushSubscriptionSchema,
   sendPushBatch,
   TEST_PUSH_TTL_SECONDS,
   validatePushEndpoint,
+  type PushSafeRequestFn,
   type PushStore,
   type SendNotificationFn,
   type VapidConfig,
@@ -15,7 +18,21 @@ import {
 import { SsrfError, type SsrfDeps } from './_lib/ssrf.js';
 
 const TEST_COOLDOWN_MS = 15 * 1000;
+const MAX_COOLDOWN_ENTRIES = 5000;
 const recentTestByUser = new Map<string, number>();
+
+function pruneStaleTestEntries(nowMs: number): void {
+  for (const [userId, timestamp] of recentTestByUser.entries()) {
+    if (nowMs - timestamp >= TEST_COOLDOWN_MS) {
+      recentTestByUser.delete(userId);
+    }
+  }
+  while (recentTestByUser.size > MAX_COOLDOWN_ENTRIES) {
+    const oldestKey = recentTestByUser.keys().next().value;
+    if (oldestKey === undefined) break;
+    recentTestByUser.delete(oldestKey);
+  }
+}
 
 const subscribeBodySchema = z.object({
   action: z.literal('subscribe'),
@@ -41,7 +58,9 @@ export interface PushHandlerDeps {
   store?: PushStore;
   vapidConfig?: VapidConfig | null;
   sendNotification?: SendNotificationFn;
+  requestFn?: PushSafeRequestFn;
   ssrfDeps?: SsrfDeps;
+  env?: NodeJS.ProcessEnv;
   now?: () => number;
 }
 
@@ -68,7 +87,7 @@ export async function handlePushPost(
     );
   }
 
-  const vapidConfig = deps.vapidConfig === undefined ? getVapidConfig() : deps.vapidConfig;
+  const vapidConfig = deps.vapidConfig === undefined ? getVapidConfig(deps.env) : deps.vapidConfig;
   if (!vapidConfig) {
     return Response.json(
       { ok: false, error: 'Push notifications are not configured on this server.' },
@@ -92,6 +111,7 @@ export async function handlePushPost(
       safeEndpoint = await validatePushEndpoint(
         parsed.data.subscription.endpoint,
         deps.ssrfDeps,
+        { env: deps.env },
       );
     } catch (err) {
       const message =
@@ -116,6 +136,18 @@ export async function handlePushPost(
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     } catch (err) {
+      if (err instanceof PushOwnershipError) {
+        return Response.json(
+          { ok: false, error: err.message },
+          { status: 409, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      if (err instanceof PushLimitError) {
+        return Response.json(
+          { ok: false, error: err.message },
+          { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
       console.error('POST /api/push subscribe failed:', err instanceof Error ? err.message : err);
       return Response.json(
         { ok: false, error: 'Could not save push subscription.' },
@@ -133,6 +165,7 @@ export async function handlePushPost(
   }
 
   const nowMs = (deps.now ?? (() => Date.now()))();
+  pruneStaleTestEntries(nowMs);
   const lastTestMs = recentTestByUser.get(auth.user.id);
   if (lastTestMs !== undefined && nowMs - lastTestMs < TEST_COOLDOWN_MS) {
     const retryAfterSec = Math.max(1, Math.ceil((TEST_COOLDOWN_MS - (nowMs - lastTestMs)) / 1000));
@@ -158,9 +191,13 @@ export async function handlePushPost(
     }
 
     recentTestByUser.set(auth.user.id, nowMs);
+    pruneStaleTestEntries(nowMs);
     const result = await sendPushBatch(subscriptions, buildTestPushPayload(nowMs), {
       vapidConfig,
       sendNotification: deps.sendNotification,
+      requestFn: deps.requestFn,
+      ssrfDeps: deps.ssrfDeps,
+      env: deps.env,
       deleteByIds: (ids) => store.deleteSubscriptionsByIds(ids),
       ttlSeconds: TEST_PUSH_TTL_SECONDS,
       urgency: 'high',

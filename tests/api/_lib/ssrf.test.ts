@@ -307,4 +307,49 @@ describe('safeRequest', () => {
       ),
     ).rejects.toMatchObject({ code: 'BLOCKED_IP' });
   });
+
+  it('times out slow DNS lookups using remaining timeout budget and cleans up timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const slowLookup = () => new Promise<DnsAddress[]>(() => {});
+      const promise = safeRequest(
+        'https://slow-dns.example.com/',
+        { timeoutMs: 250 },
+        { lookup: slowLookup, sendSocketRequest: vi.fn() },
+      );
+      const assertion = expect(promise).rejects.toMatchObject({ code: 'TIMEOUT' });
+      await vi.advanceTimersByTimeAsync(250);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('forwards binary Buffer request bodies intact without string coercion', async () => {
+    const payload = Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x42]);
+    const sendSocketRequest = vi.fn<
+      (opts: SocketRequestOptions) => Promise<{
+        statusCode: number;
+        headers: Record<string, never>;
+        body: string;
+      }>
+    >(async () => ({
+      statusCode: 201,
+      headers: {},
+      body: '',
+    }));
+
+    await safeRequest(
+      'https://fcm.googleapis.com/fcm/send/bin',
+      { method: 'POST', body: payload, maxRedirects: 0 },
+      {
+        lookup: async () => [{ address: '142.250.190.46', family: 4 }],
+        sendSocketRequest,
+      },
+    );
+
+    const sentBody = sendSocketRequest.mock.calls[0]?.[0]?.body;
+    expect(Buffer.isBuffer(sentBody)).toBe(true);
+    expect(sentBody).toEqual(payload);
+  });
 });

@@ -57,21 +57,42 @@ export function DashboardPage() {
 
   const fetchData = useCallback(async () => {
     if (!supabase || !user) return null;
+    const client = supabase;
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    const [monitorsRes, checksRes, incidentsRes] = await Promise.all([
-      supabase.from('monitors').select('*').order('created_at', { ascending: false }),
-      supabase
-        .from('monitor_checks')
-        .select('monitor_id, checked_at, is_up')
-        .gte('checked_at', since24h)
-        .order('checked_at', { ascending: true }),
-      supabase
+    const [monitorsRes, incidentsRes] = await Promise.all([
+      client.from('monitors').select('*').order('created_at', { ascending: false }),
+      client
         .from('incidents')
         .select('*')
         .is('resolved_at', null)
         .order('opened_at', { ascending: false }),
     ]);
-    return { monitorsRes, checksRes, incidentsRes };
+
+    const monitorRows = monitorsRes.error ? [] : ((monitorsRes.data ?? []) as MonitorRecord[]);
+    // Fetch per monitor (descending) so 4+ monitors never hit PostgREST's 1,000-row cap
+    // and silently lose the newest checks on their 24h mini-bars.
+    const perMonitorResults = await Promise.all(
+      monitorRows.map((monitor) =>
+        client
+          .from('monitor_checks')
+          .select('monitor_id, checked_at, is_up')
+          .eq('monitor_id', monitor.id)
+          .gte('checked_at', since24h)
+          .order('checked_at', { ascending: false })
+          .limit(400),
+      ),
+    );
+
+    const mergedChecks: Array<Pick<MonitorCheckRecord, 'monitor_id' | 'checked_at' | 'is_up'>> = [];
+    for (const res of perMonitorResults) {
+      if (!res.error && res.data) {
+        mergedChecks.push(
+          ...(res.data as Array<Pick<MonitorCheckRecord, 'monitor_id' | 'checked_at' | 'is_up'>>),
+        );
+      }
+    }
+
+    return { monitorsRes, checksData: mergedChecks, incidentsRes };
   }, [user]);
 
   const applyData = useCallback(
@@ -82,13 +103,7 @@ export function DashboardPage() {
         setError(null);
         setMonitors((payload.monitorsRes.data ?? []) as MonitorRecord[]);
       }
-      if (!payload.checksRes.error) {
-        setRecentChecks(
-          (payload.checksRes.data ?? []) as Array<
-            Pick<MonitorCheckRecord, 'monitor_id' | 'checked_at' | 'is_up'>
-          >,
-        );
-      }
+      setRecentChecks(payload.checksData);
       if (!payload.incidentsRes.error) {
         setOpenIncidents((payload.incidentsRes.data ?? []) as IncidentRecord[]);
       }

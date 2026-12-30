@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
 
 export type PushUiStatus =
   | 'loading'
@@ -71,6 +72,14 @@ function isPushApiSupported(): boolean {
   );
 }
 
+async function safeReadJson<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function usePushNotifications(accessToken: string | undefined) {
   const vapidPublicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim() ?? '';
   const [status, setStatus] = useState<PushUiStatus>(() => {
@@ -94,10 +103,10 @@ export function usePushNotifications(accessToken: string | undefined) {
       expectedKey = null;
     }
 
-    void navigator.serviceWorker
-      .getRegistration()
-      .then((reg) => (reg ? reg.pushManager.getSubscription() : null))
-      .then((sub) => {
+    const checkOwnership = async () => {
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = reg ? await reg.pushManager.getSubscription() : null;
         if (cancelled) return;
         if (!sub) {
           setStatus('disabled');
@@ -107,18 +116,35 @@ export function usePushNotifications(accessToken: string | undefined) {
           setStatus('disabled');
           return;
         }
+        if (!supabase || !accessToken) {
+          setStatus('disabled');
+          return;
+        }
+        // Verify this subscription endpoint actually belongs to the signed-in user (via RLS).
+        const { data, error: queryError } = await supabase
+          .from('push_subscriptions')
+          .select('id')
+          .eq('endpoint', sub.endpoint)
+          .maybeSingle();
+        if (cancelled) return;
+        if (queryError || !data) {
+          setStatus('disabled');
+          return;
+        }
         setStatus('enabled');
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) {
           setStatus('disabled');
         }
-      });
+      }
+    };
+
+    void checkOwnership();
 
     return () => {
       cancelled = true;
     };
-  }, [vapidPublicKey]);
+  }, [vapidPublicKey, accessToken]);
 
   const enable = useCallback(async (): Promise<{ ok: boolean; message?: string }> => {
     setError(null);
@@ -136,7 +162,16 @@ export function usePushNotifications(accessToken: string | undefined) {
       return { ok: false, message };
     }
 
-    const permission = await Notification.requestPermission();
+    let permission: NotificationPermission;
+    try {
+      permission = await Notification.requestPermission();
+    } catch {
+      const message = 'Could not request notification permission in this browser.';
+      setError(message);
+      setStatus('disabled');
+      return { ok: false, message };
+    }
+
     if (permission === 'denied') {
       setStatus('denied');
       return { ok: false, message: 'Notifications are blocked in browser settings.' };
@@ -185,9 +220,9 @@ export function usePushNotifications(accessToken: string | undefined) {
         }),
       });
 
-      const data = (await response.json()) as { ok?: boolean; error?: string };
-      if (!response.ok || !data.ok) {
-        const message = data.error ?? 'Could not save push subscription.';
+      const data = await safeReadJson<{ ok?: boolean; error?: string }>(response);
+      if (!response.ok || !data?.ok) {
+        const message = data?.error ?? 'Could not save push subscription.';
         setError(message);
         setStatus('disabled');
         return { ok: false, message };
@@ -221,7 +256,7 @@ export function usePushNotifications(accessToken: string | undefined) {
         },
         body: JSON.stringify({ action: 'test' }),
       });
-      const data = (await response.json()) as {
+      const data = await safeReadJson<{
         ok?: boolean;
         attempted?: number;
         sent?: number;
@@ -229,13 +264,13 @@ export function usePushNotifications(accessToken: string | undefined) {
         pruned?: number;
         errorStatusCodes?: number[];
         error?: string;
-      };
-      if (!response.ok || !data.ok) {
+      }>(response);
+      if (!response.ok || !data?.ok) {
         const codeHint =
-          data.errorStatusCodes && data.errorStatusCodes.length > 0
+          data?.errorStatusCodes && data.errorStatusCodes.length > 0
             ? ` (HTTP ${data.errorStatusCodes.join(', ')})`
             : '';
-        const message = `${data.error ?? 'Could not deliver test push notification.'}${codeHint}`;
+        const message = `${data?.error ?? 'Could not deliver test push notification.'}${codeHint}`;
         setError(message);
         return { ok: false, message };
       }
@@ -281,8 +316,8 @@ export function usePushNotifications(accessToken: string | undefined) {
           body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
         if (!response.ok) {
-          const data = (await response.json().catch(() => ({}))) as { error?: string };
-          setError(data.error ?? 'Removed locally; server cleanup failed.');
+          const data = await safeReadJson<{ error?: string }>(response);
+          setError(data?.error ?? 'Removed locally; server cleanup failed.');
         }
       }
 

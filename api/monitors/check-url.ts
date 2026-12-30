@@ -40,8 +40,12 @@ export async function handleCheckUrl(
     );
   } catch (err) {
     if (err instanceof SsrfError) {
+      const safeError =
+        err.code === 'BLOCKED_IP'
+          ? 'Target IP address is blocked by policy.'
+          : err.message;
       return Response.json(
-        { ok: false, code: err.code, error: err.message },
+        { ok: false, code: err.code, error: safeError },
         { status: 200, headers: { 'Cache-Control': 'no-store' } },
       );
     }

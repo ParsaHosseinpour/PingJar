@@ -39,6 +39,9 @@ export function MonitorDetailPage() {
 
   const [monitor, setMonitor] = useState<MonitorRecord | null>(null);
   const [checks, setChecks] = useState<MonitorCheckRecord[]>([]);
+  const [todayChecks, setTodayChecks] = useState<
+    Array<Pick<MonitorCheckRecord, 'checked_at' | 'is_up' | 'latency_ms'>>
+  >([]);
   const [rollups, setRollups] = useState<MonitorDailyRollupRecord[]>([]);
   const [incidents, setIncidents] = useState<IncidentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,12 +53,16 @@ export function MonitorDetailPage() {
 
   const fetchDetail = useCallback(async () => {
     if (!supabase || !id) return null;
-    const since14d = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
-    const since30dDay = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    const now = new Date();
+    const since14d = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const todayStartIso = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    ).toISOString();
+    const since30dDay = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
       .toISOString()
       .slice(0, 10);
 
-    const [monRes, checksRes, rollupsRes, incidentsRes] = await Promise.all([
+    const [monRes, checksRes, todayChecksRes, rollupsRes, incidentsRes] = await Promise.all([
       supabase.from('monitors').select('*').eq('id', id).maybeSingle(),
       supabase
         .from('monitor_checks')
@@ -64,6 +71,13 @@ export function MonitorDetailPage() {
         .gte('checked_at', since14d)
         .order('checked_at', { ascending: false })
         .limit(500),
+      supabase
+        .from('monitor_checks')
+        .select('checked_at, is_up, latency_ms')
+        .eq('monitor_id', id)
+        .gte('checked_at', todayStartIso)
+        .order('checked_at', { ascending: false })
+        .limit(1000),
       supabase
         .from('monitor_daily_rollups')
         .select('*')
@@ -78,7 +92,7 @@ export function MonitorDetailPage() {
         .limit(50),
     ]);
 
-    return { monRes, checksRes, rollupsRes, incidentsRes };
+    return { monRes, checksRes, todayChecksRes, rollupsRes, incidentsRes };
   }, [id]);
 
   const applyDetail = useCallback(
@@ -94,6 +108,13 @@ export function MonitorDetailPage() {
       }
 
       if (!payload.checksRes.error) setChecks((payload.checksRes.data ?? []) as MonitorCheckRecord[]);
+      if (!payload.todayChecksRes.error) {
+        setTodayChecks(
+          (payload.todayChecksRes.data ?? []) as Array<
+            Pick<MonitorCheckRecord, 'checked_at' | 'is_up' | 'latency_ms'>
+          >,
+        );
+      }
       if (!payload.rollupsRes.error) {
         setRollups((payload.rollupsRes.data ?? []) as MonitorDailyRollupRecord[]);
       }
@@ -120,7 +141,7 @@ export function MonitorDetailPage() {
     };
   }, [fetchDetail, applyDetail]);
 
-  const bars30d = useMemo(() => buildLast30dBars(rollups, checks), [rollups, checks]);
+  const bars30d = useMemo(() => buildLast30dBars(rollups, todayChecks), [rollups, todayChecks]);
   const uptime30d = useMemo(() => computeOverallUptime(bars30d), [bars30d]);
   const avgLatency = useMemo(() => computeAverageLatency(checks), [checks]);
   const sslInfo = useMemo(

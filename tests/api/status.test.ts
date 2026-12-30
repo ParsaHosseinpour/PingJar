@@ -223,6 +223,66 @@ describe('GET /api/status', () => {
     expect(dto?.overallStatus).toBe('degraded');
   });
 
+  it('redacts sensitive hostnames/IPs from public incident summaries and prefers rollups for past days', async () => {
+    const { loadPublicStatus, sanitizePublicIncidentSummary } = await import(
+      '../../api/_lib/public-status.js'
+    );
+    expect(sanitizePublicIncidentSummary('DNS resolution failed for secret.internal.example.')).toBe(
+      'DNS lookup failed',
+    );
+    expect(sanitizePublicIncidentSummary('Resolved IP address is blocked (10.0.0.42).')).toBe(
+      'Target blocked by policy',
+    );
+    expect(sanitizePublicIncidentSummary('connect ECONNREFUSED 198.51.100.10:443')).toBe(
+      'Connection failed',
+    );
+    expect(sanitizePublicIncidentSummary('Timed out after 10000ms.')).toBe('Request timed out');
+    expect(sanitizePublicIncidentSummary('Expected HTTP 200, got 502')).toBe(
+      'HTTP 502 (expected 200)',
+    );
+    expect(sanitizePublicIncidentSummary('Custom upstream error leaking /secret?k=1')).toBe(
+      'Check failed',
+    );
+
+    let capturedSinceIso = '';
+    const store = makeStore({
+      listRecentChecks: async (_ids, sinceIso) => {
+        capturedSinceIso = sinceIso;
+        return [
+          {
+            monitor_id: 'secret-uuid-monitor-1',
+            checked_at: '2026-12-10T10:00:00.000Z',
+            is_up: false, // Partial past-day raw check must NOT overwrite 100/100 rollup!
+            latency_ms: 999,
+          },
+          {
+            monitor_id: 'secret-uuid-monitor-1',
+            checked_at: '2026-12-28T11:00:00.000Z',
+            is_up: true,
+            latency_ms: 100,
+          },
+        ];
+      },
+      listRecentIncidents: async () => [
+        {
+          id: 90,
+          monitor_id: 'secret-uuid-monitor-2',
+          opened_at: '2026-12-28T11:50:00.000Z',
+          resolved_at: null,
+          summary: 'DNS resolution failed for hidden-worker.internal.acme.example.',
+        },
+      ],
+    });
+
+    const dto = await loadPublicStatus('acme', { store, now: () => NOW });
+    expect(capturedSinceIso).toBe('2026-12-28T00:00:00.000Z');
+    expect(dto?.incidents[0]?.summary).toBe('DNS lookup failed');
+    const serialized = JSON.stringify(dto);
+    expect(serialized).not.toContain('hidden-worker.internal.acme.example');
+    const pastDay = dto?.monitors[0]?.bars30d.find((b) => b.day === '2026-12-10');
+    expect(pastDay).toMatchObject({ totalChecks: 100, upChecks: 100 });
+  });
+
   it('returns 404 with noindex header when slug is disabled, missing, or invalid', async () => {
     const missing = await handleGetStatus(
       new Request('https://pingjar.example/api/status?slug=unknown-page'),

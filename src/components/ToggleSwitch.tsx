@@ -32,7 +32,6 @@ export function ToggleSwitch({
     <div className="flex items-start justify-between gap-3">
       <label
         htmlFor={id}
-        onClick={handleToggle}
         className={`min-w-0 cursor-pointer select-none ${disabled ? 'opacity-55' : ''}`}
       >
         <span className="block text-sm font-medium text-ink">{label}</span>

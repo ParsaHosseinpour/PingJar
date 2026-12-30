@@ -84,7 +84,8 @@ export interface CheckRunnerStore {
       last_changed_at?: string;
       lease_until: null;
     },
-  ): Promise<void>;
+    guard?: { expectedUrl: string },
+  ): Promise<boolean>;
   openIncident(
     monitorId: string,
     payload: {
@@ -106,6 +107,7 @@ export interface CheckRunnerStore {
 export interface RunChecksSummary {
   checked: number;
   skipped: number;
+  errors: number;
   up: number;
   down: number;
   incidentsOpened: number;
@@ -316,11 +318,20 @@ function createSupabaseStore(): CheckRunnerStore {
       }
     },
 
-    async updateMonitorResult(monitorId, payload) {
-      const { error } = await client.from('monitors').update(payload).eq('id', monitorId);
+    async updateMonitorResult(monitorId, payload, guard) {
+      let query = client
+        .from('monitors')
+        .update(payload)
+        .eq('id', monitorId)
+        .eq('is_paused', false);
+      if (guard) {
+        query = query.eq('url', guard.expectedUrl);
+      }
+      const { data, error } = await query.select('id').maybeSingle();
       if (error) {
         throw new Error(`Failed to update monitor ${monitorId}: ${error.message}`);
       }
+      return data !== null;
     },
 
     async openIncident(monitorId, payload) {
@@ -480,18 +491,44 @@ async function executeAndPersistMonitorCheck(
     };
   }
 
+  const applied = await context.store.updateMonitorResult(
+    monitor.id,
+    {
+      current_status: transition.nextStatus,
+      consecutive_failures: transition.nextConsecutiveFailures,
+      last_status_code: outcome.statusCode,
+      last_latency_ms: outcome.latencyMs,
+      last_error: outcome.error,
+      last_checked_at: checkedAtIso,
+      ...(outcome.isUp && outcome.sslExpiresAt ? { ssl_expires_at: outcome.sslExpiresAt } : {}),
+      ...(transition.statusChanged ? { last_changed_at: checkedAtIso } : {}),
+      lease_until: null,
+    },
+    { expectedUrl: monitor.url },
+  );
+
+  if (!applied) {
+    try {
+      await context.store.releaseLease(monitor.id);
+    } catch (releaseErr) {
+      console.error(
+        `Failed to release lease for monitor ${monitor.id}:`,
+        releaseErr instanceof Error ? releaseErr.message : releaseErr,
+      );
+    }
+    return {
+      skipped: true,
+      incidentOpened: false,
+      incidentResolved: false,
+      alertsSent: 0,
+      alertsFailed: 0,
+      pushSent: 0,
+      pushFailed: 0,
+      pushPruned: 0,
+    };
+  }
+
   await context.store.insertCheck(monitor.id, outcome, checkedAtIso);
-  await context.store.updateMonitorResult(monitor.id, {
-    current_status: transition.nextStatus,
-    consecutive_failures: transition.nextConsecutiveFailures,
-    last_status_code: outcome.statusCode,
-    last_latency_ms: outcome.latencyMs,
-    last_error: outcome.error,
-    last_checked_at: checkedAtIso,
-    ...(outcome.isUp && outcome.sslExpiresAt ? { ssl_expires_at: outcome.sslExpiresAt } : {}),
-    ...(transition.statusChanged ? { last_changed_at: checkedAtIso } : {}),
-    lease_until: null,
-  });
 
   let incidentOpened = false;
   let incidentResolved = false;
@@ -626,6 +663,47 @@ async function executeAndPersistMonitorCheck(
 }
 
 /**
+ * Interleaves due monitors across users in round-robin order (preserving each user's
+ * oldest-due ordering) so one heavy user cannot starve others in a bounded batch.
+ */
+export function orderDueMonitorsFairly(
+  monitors: readonly DueMonitorRecord[],
+  limit: number,
+): DueMonitorRecord[] {
+  const safeLimit = Math.max(0, Math.floor(limit));
+  if (safeLimit === 0 || monitors.length === 0) return [];
+
+  const buckets = new Map<string, DueMonitorRecord[]>();
+  for (const monitor of monitors) {
+    const queue = buckets.get(monitor.user_id);
+    if (queue) {
+      queue.push(monitor);
+    } else {
+      buckets.set(monitor.user_id, [monitor]);
+    }
+  }
+
+  const queues = [...buckets.values()];
+  const ordered: DueMonitorRecord[] = [];
+  let round = 0;
+
+  while (ordered.length < safeLimit) {
+    let addedInRound = false;
+    for (const queue of queues) {
+      const next = queue[round];
+      if (!next) continue;
+      ordered.push(next);
+      addedInRound = true;
+      if (ordered.length >= safeLimit) break;
+    }
+    if (!addedInRound) break;
+    round += 1;
+  }
+
+  return ordered;
+}
+
+/**
  * Claims due monitors with a short lease, executes checks with 1 retry and bounded concurrency,
  * applies incident state transitions, and dispatches SSRF-guarded webhook & Web Push alerts.
  */
@@ -649,13 +727,31 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
   const dueCutoffIso = new Date(nowDate.getTime() - dueIntervalMs).toISOString();
   const leaseUntilIso = new Date(nowDate.getTime() + leaseDurationMs).toISOString();
 
-  const candidates = await store.listDueMonitors(dueCutoffIso, batchLimit);
+  const poolLimit = Math.min(Math.max(batchLimit, batchLimit * 5), 500);
+  const rawCandidates = await store.listDueMonitors(dueCutoffIso, poolLimit);
+  const eligible: DueMonitorRecord[] = [];
+  let preSkipped = 0;
+
+  for (const monitor of rawCandidates) {
+    if (monitor.is_paused || monitor.current_status === 'paused') {
+      preSkipped += 1;
+      continue;
+    }
+    if (monitor.lease_until && Date.parse(monitor.lease_until) >= nowDate.getTime()) {
+      preSkipped += 1;
+      continue;
+    }
+    eligible.push(monitor);
+  }
+
+  const candidates = orderDueMonitorsFairly(eligible, batchLimit);
   const channelCache = new Map<string, AlertChannelRecord[]>();
   const pushCache = new Map<string, PushSubscriptionRecord[]>();
 
   const summary: RunChecksSummary = {
     checked: 0,
-    skipped: 0,
+    skipped: preSkipped,
+    errors: 0,
     up: 0,
     down: 0,
     incidentsOpened: 0,
@@ -701,23 +797,14 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
   }
 
   await mapWithConcurrency(candidates, concurrency, async (monitor) => {
-    if (monitor.is_paused || monitor.current_status === 'paused') {
-      summary.skipped += 1;
-      return;
-    }
-
-    if (monitor.lease_until && Date.parse(monitor.lease_until) >= nowDate.getTime()) {
-      summary.skipped += 1;
-      return;
-    }
-
-    const claimed = await store.claimMonitor(monitor.id, nowIso, leaseUntilIso);
-    if (!claimed) {
-      summary.skipped += 1;
-      return;
-    }
-
+    let claimed = false;
     try {
+      claimed = await store.claimMonitor(monitor.id, nowIso, leaseUntilIso);
+      if (!claimed) {
+        summary.skipped += 1;
+        return;
+      }
+
       const result = await executeAndPersistMonitorCheck(monitor, {
         store,
         requestFn,
@@ -745,8 +832,21 @@ export async function runDueChecks(deps: CheckRunnerDeps = {}): Promise<RunCheck
       summary.pushFailed += result.pushFailed;
       summary.pushPruned += result.pushPruned;
     } catch (error) {
-      await store.releaseLease(monitor.id);
-      throw error;
+      summary.errors += 1;
+      console.error(
+        `Check failed for monitor ${monitor.id}:`,
+        error instanceof Error ? error.message : error,
+      );
+      if (claimed) {
+        try {
+          await store.releaseLease(monitor.id);
+        } catch (releaseErr) {
+          console.error(
+            `Failed to release lease for monitor ${monitor.id}:`,
+            releaseErr instanceof Error ? releaseErr.message : releaseErr,
+          );
+        }
+      }
     }
   });
 

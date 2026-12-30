@@ -62,6 +62,8 @@ describe('buildLast30dBars', () => {
         },
       ],
       [
+        // Partial past-day raw check must NOT overwrite the full daily rollup for 2026-12-10.
+        { checked_at: '2026-12-10T23:55:00.000Z', is_up: false, latency_ms: 900 },
         { checked_at: '2026-12-28T10:00:00.000Z', is_up: true, latency_ms: 120 },
         { checked_at: '2026-12-28T10:05:00.000Z', is_up: true, latency_ms: 80 },
       ],

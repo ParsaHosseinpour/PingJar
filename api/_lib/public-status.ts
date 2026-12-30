@@ -157,6 +157,75 @@ export function overallStatusLabel(status: OverallStatus): string {
   }
 }
 
+/**
+ * Maps internal incident summaries to generic, non-leaking public messages so hidden
+ * monitor hostnames, IPs, paths, or upstream error details are never exposed on `/status/:slug`.
+ */
+export function sanitizePublicIncidentSummary(summary: string): string {
+  const trimmed = summary.trim();
+  if (!trimmed) return 'Check failed';
+
+  const expectedGot = /^Expected HTTP (\d{3}), got (\d{3})$/i.exec(trimmed);
+  if (expectedGot) {
+    return `HTTP ${expectedGot[2]} (expected ${expectedGot[1]})`;
+  }
+
+  const httpExpected = /^HTTP (\d{3}) \(expected (\d{3})\)$/i.exec(trimmed);
+  if (httpExpected) {
+    return `HTTP ${httpExpected[1]} (expected ${httpExpected[2]})`;
+  }
+
+  const httpOnly = /^HTTP (\d{3})$/i.exec(trimmed);
+  if (httpOnly) {
+    return `HTTP ${httpOnly[1]}`;
+  }
+
+  const recoveredHttp = /^Recovered \(HTTP (\d{3})\)$/i.exec(trimmed);
+  if (recoveredHttp) {
+    return `Recovered (HTTP ${recoveredHttp[1]})`;
+  }
+
+  if (/^Recovered$/i.test(trimmed)) return 'Recovered';
+  if (/^Keyword not found$/i.test(trimmed)) return 'Keyword not found';
+
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Request timed out';
+  }
+  if (lower.includes('dns resolution failed') || lower.includes('no dns records') || lower.includes('dns lookup failed')) {
+    return 'DNS lookup failed';
+  }
+  if (
+    lower.includes('blocked') ||
+    lower.includes('not allowed') ||
+    lower.includes('forbidden') ||
+    lower.includes('zone identifiers') ||
+    lower.includes('exceeded maximum redirect') ||
+    lower.includes('redirect location') ||
+    lower.includes('only standard http')
+  ) {
+    return 'Target blocked by policy';
+  }
+  if (
+    lower.includes('network error') ||
+    lower.includes('connection') ||
+    lower.includes('econn') ||
+    lower.includes('enotfound') ||
+    lower.includes('ehostunreach') ||
+    lower.includes('enetunreach') ||
+    lower.includes('socket') ||
+    lower.includes('request failed') ||
+    lower.includes('response stream failed') ||
+    lower.includes('certificate') ||
+    lower.includes('tls') ||
+    lower.includes('ssl')
+  ) {
+    return 'Connection failed';
+  }
+
+  return 'Check failed';
+}
+
 function buildMonitorBars(
   monitorId: string,
   rollups: readonly RawRollupRow[],
@@ -170,6 +239,9 @@ function buildMonitorBars(
     }
   }
 
+  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const todayDay = new Date(todayStart).toISOString().slice(0, 10);
+
   const rawByDay = new Map<
     string,
     { total: number; up: number; latencySum: number; latencyCount: number }
@@ -177,6 +249,7 @@ function buildMonitorBars(
   for (const check of checks) {
     if (check.monitor_id !== monitorId) continue;
     const day = new Date(check.checked_at).toISOString().slice(0, 10);
+    if (day !== todayDay) continue;
     const bucket = rawByDay.get(day) ?? { total: 0, up: 0, latencySum: 0, latencyCount: 0 };
     bucket.total += 1;
     if (check.is_up) bucket.up += 1;
@@ -187,23 +260,24 @@ function buildMonitorBars(
     rawByDay.set(day, bucket);
   }
 
-  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const dayMs = 24 * 60 * 60 * 1000;
   const bars: PublicDailyBar[] = [];
 
   for (let i = 29; i >= 0; i -= 1) {
     const day = new Date(todayStart - i * dayMs).toISOString().slice(0, 10);
-    const raw = rawByDay.get(day);
-    if (raw && raw.total > 0) {
-      bars.push({
-        day,
-        state: classifyUptimeState(raw.total, raw.up),
-        totalChecks: raw.total,
-        upChecks: raw.up,
-        uptimePct: Math.round((raw.up / raw.total) * 10000) / 100,
-        avgLatencyMs: raw.latencyCount > 0 ? Math.round(raw.latencySum / raw.latencyCount) : null,
-      });
-      continue;
+    if (day === todayDay) {
+      const raw = rawByDay.get(day);
+      if (raw && raw.total > 0) {
+        bars.push({
+          day,
+          state: classifyUptimeState(raw.total, raw.up),
+          totalChecks: raw.total,
+          upChecks: raw.up,
+          uptimePct: Math.round((raw.up / raw.total) * 10000) / 100,
+          avgLatencyMs: raw.latencyCount > 0 ? Math.round(raw.latencySum / raw.latencyCount) : null,
+        });
+        continue;
+      }
     }
 
     const rollup = rollupByDay.get(day);
@@ -283,7 +357,7 @@ export function buildPublicStatusDto(
       monitorName: nameByMonitorId.get(incident.monitor_id) ?? 'Monitor',
       openedAt: incident.opened_at,
       resolvedAt: incident.resolved_at,
-      summary: incident.summary,
+      summary: sanitizePublicIncidentSummary(incident.summary),
     }));
 
   return {
@@ -379,11 +453,13 @@ export async function loadPublicStatus(
 
   const since30dIso = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const since30dDay = since30dIso.slice(0, 10);
-  const since14dIso = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  const todayStartIso = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  ).toISOString();
 
   const [rollups, checks, incidents] = await Promise.all([
     store.listRollups(publicMonitorIds, since30dDay),
-    store.listRecentChecks(publicMonitorIds, since14dIso),
+    store.listRecentChecks(publicMonitorIds, todayStartIso),
     store.listRecentIncidents(publicMonitorIds, since30dIso),
   ]);
 

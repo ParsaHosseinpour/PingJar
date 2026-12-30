@@ -97,7 +97,7 @@ describe('runDueChecks', () => {
         id === 'm-recover' ? { id: 9, opened_at: '2026-12-28T01:50:00.000Z' } : null,
       ),
       insertCheck: vi.fn(async () => {}),
-      updateMonitorResult: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async () => true),
       openIncident: vi.fn(async () => ({ id: 10, alreadyOpen: false })),
       updateIncidentError: vi.fn(async () => {}),
       resolveIncident: vi.fn(async () => {}),
@@ -164,6 +164,7 @@ describe('runDueChecks', () => {
     expect(summary).toMatchObject({
       checked: 2,
       skipped: 1,
+      errors: 0,
       up: 1,
       down: 1,
       incidentsOpened: 1,
@@ -189,6 +190,7 @@ describe('runDueChecks', () => {
         consecutive_failures: 0,
         ssl_expires_at: '2027-03-15T00:00:00.000Z',
       }),
+      { expectedUrl: 'https://docs.example.com/' },
     );
     expect(store.claimMonitor).toHaveBeenCalledTimes(2);
     expect(store.openIncident).toHaveBeenCalledTimes(1);
@@ -221,7 +223,7 @@ describe('runDueChecks', () => {
       releaseLease: vi.fn(async () => {}),
       getOpenIncident: vi.fn(async () => null),
       insertCheck: vi.fn(async () => {}),
-      updateMonitorResult: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async () => true),
       openIncident: vi.fn(async () => ({ id: 1, alreadyOpen: false })),
       updateIncidentError: vi.fn(async () => {}),
       resolveIncident: vi.fn(async () => {}),
@@ -274,7 +276,157 @@ describe('runDueChecks', () => {
         consecutive_failures: 1,
         last_error: 'Keyword not found',
       }),
+      { expectedUrl: 'https://api.example.com/health' },
     );
+  });
+
+  it('skips check insert, incidents, and alerts when updateMonitorResult guard matches 0 rows', async () => {
+    const store: CheckRunnerStore = {
+      listDueMonitors: vi.fn(async () => [
+        {
+          id: 'm-edited',
+          user_id: 'u1',
+          name: 'Edited mid-flight',
+          url: 'https://old.example.com/health',
+          expected_status: 200,
+          expected_keyword: null,
+          timeout_ms: 10000,
+          is_paused: false,
+          current_status: 'degraded' as const,
+          consecutive_failures: 1,
+          ssl_expires_at: null,
+          last_checked_at: null,
+          lease_until: null,
+        },
+      ]),
+      claimMonitor: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => {}),
+      getOpenIncident: vi.fn(async () => null),
+      insertCheck: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async () => false),
+      openIncident: vi.fn(async () => ({ id: 1, alreadyOpen: false })),
+      updateIncidentError: vi.fn(async () => {}),
+      resolveIncident: vi.fn(async () => {}),
+      updateIncidentAlertStatus: vi.fn(async () => {}),
+      listEnabledAlertChannels: vi.fn(async () => []),
+    };
+
+    const deliverAlertFn = vi.fn();
+    const deliverPushFn = vi.fn();
+
+    const summary = await runDueChecks({
+      store,
+      requestFn: async (url) => ({
+        url,
+        statusCode: 503,
+        headers: {},
+        body: '',
+        redirectCount: 0,
+        latencyMs: 50,
+      }),
+      deliverAlertFn,
+      deliverPushFn,
+      now: () => new Date('2026-12-28T02:00:00.000Z'),
+      sleep: async () => {},
+      retryDelayMs: 0,
+    });
+
+    expect(summary).toMatchObject({ checked: 0, skipped: 1, errors: 0, incidentsOpened: 0 });
+    expect(store.updateMonitorResult).toHaveBeenCalledWith(
+      'm-edited',
+      expect.any(Object),
+      { expectedUrl: 'https://old.example.com/health' },
+    );
+    expect(store.releaseLease).toHaveBeenCalledWith('m-edited');
+    expect(store.insertCheck).not.toHaveBeenCalled();
+    expect(store.openIncident).not.toHaveBeenCalled();
+    expect(deliverAlertFn).not.toHaveBeenCalled();
+    expect(deliverPushFn).not.toHaveBeenCalled();
+  });
+
+  it('continues processing remaining monitors and releases lease when one monitor throws a DB error', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const makeMon = (id: string): DueMonitorRecord => ({
+      id,
+      user_id: 'u1',
+      name: id,
+      url: `https://${id}.example.com/`,
+      expected_status: 200,
+      expected_keyword: null,
+      timeout_ms: 10000,
+      is_paused: false,
+      current_status: 'up',
+      consecutive_failures: 0,
+      ssl_expires_at: null,
+      last_checked_at: null,
+      lease_until: null,
+    });
+
+    const store: CheckRunnerStore = {
+      listDueMonitors: vi.fn(async () => [makeMon('m-boom'), makeMon('m-good')]),
+      claimMonitor: vi.fn(async () => true),
+      releaseLease: vi.fn(async () => {}),
+      getOpenIncident: vi.fn(async () => null),
+      insertCheck: vi.fn(async () => {}),
+      updateMonitorResult: vi.fn(async (id) => {
+        if (id === 'm-boom') throw new Error('transient DB timeout');
+        return true;
+      }),
+      openIncident: vi.fn(async () => ({ id: 1, alreadyOpen: false })),
+      updateIncidentError: vi.fn(async () => {}),
+      resolveIncident: vi.fn(async () => {}),
+      updateIncidentAlertStatus: vi.fn(async () => {}),
+      listEnabledAlertChannels: vi.fn(async () => []),
+    };
+
+    const summary = await runDueChecks({
+      store,
+      requestFn: async (url) => ({
+        url,
+        statusCode: 200,
+        headers: {},
+        body: '',
+        redirectCount: 0,
+        latencyMs: 40,
+      }),
+      now: () => new Date('2026-12-28T02:00:00.000Z'),
+      sleep: async () => {},
+      retryDelayMs: 0,
+    });
+
+    expect(summary).toMatchObject({ checked: 1, up: 1, errors: 1 });
+    expect(store.releaseLease).toHaveBeenCalledWith('m-boom');
+    errorSpy.mockRestore();
+  });
+
+  it('schedules due monitors fairly across users in round-robin order', async () => {
+    const { orderDueMonitorsFairly } = await import('../../api/_lib/check-runner.js');
+    const makeMon = (id: string, userId: string): DueMonitorRecord => ({
+      id,
+      user_id: userId,
+      name: id,
+      url: `https://${id}.example.com/`,
+      expected_status: 200,
+      expected_keyword: null,
+      timeout_ms: 10000,
+      is_paused: false,
+      current_status: 'up',
+      consecutive_failures: 0,
+      ssl_expires_at: null,
+      last_checked_at: null,
+      lease_until: null,
+    });
+
+    const pool = [
+      makeMon('a1', 'user-a'),
+      makeMon('a2', 'user-a'),
+      makeMon('a3', 'user-a'),
+      makeMon('a4', 'user-a'),
+      makeMon('b1', 'user-b'),
+      makeMon('c1', 'user-c'),
+    ];
+
+    expect(orderDueMonitorsFairly(pool, 4).map((m) => m.id)).toEqual(['a1', 'b1', 'c1', 'a2']);
   });
 });
 

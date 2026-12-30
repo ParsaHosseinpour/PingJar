@@ -38,8 +38,16 @@ interface PushMessagePayload {
 function sanitizeNotificationUrl(rawUrl: unknown): string {
   if (typeof rawUrl !== 'string') return '/dashboard';
   const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/dashboard';
-  return trimmed;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/dashboard';
+  }
+  try {
+    const resolved = new URL(trimmed, self.location.origin);
+    if (resolved.origin !== self.location.origin) return '/dashboard';
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch {
+    return '/dashboard';
+  }
 }
 
 self.addEventListener('push', (event) => {
@@ -86,7 +94,11 @@ self.addEventListener('notificationclick', (event) => {
   const targetPath = sanitizeNotificationUrl(
     (event.notification.data as { url?: unknown } | undefined)?.url,
   );
-  const targetUrl = new URL(targetPath, self.location.origin).href;
+  const parsedTarget = new URL(targetPath, self.location.origin);
+  const targetUrl =
+    parsedTarget.origin === self.location.origin
+      ? parsedTarget.href
+      : `${self.location.origin}/dashboard`;
 
   event.waitUntil(
     (async () => {

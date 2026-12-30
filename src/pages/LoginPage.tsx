@@ -25,6 +25,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [submitPhase, setSubmitPhase] = useState<MorphPhase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,6 +48,11 @@ export function LoginPage() {
       return false;
     }
     return true;
+  };
+
+  const resetCaptcha = () => {
+    setCaptchaToken(null);
+    setCaptchaResetKey((prev) => prev + 1);
   };
 
   const handlePasswordSubmit = async (event: FormEvent) => {
@@ -98,6 +104,9 @@ export function LoginPage() {
     } catch (err) {
       setSubmitPhase('error');
       setError(err instanceof Error ? err.message : 'Authentication failed.');
+      if (turnstileSiteKey) {
+        resetCaptcha();
+      }
     }
   };
 
@@ -288,7 +297,7 @@ export function LoginPage() {
                   </div>
                 )}
 
-                <TurnstileWidget onTokenChange={setCaptchaToken} />
+                <TurnstileWidget onTokenChange={setCaptchaToken} resetSignal={captchaResetKey} />
 
                 <MorphButton
                   type="submit"

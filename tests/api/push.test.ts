@@ -5,11 +5,15 @@ import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
 import {
   buildMonitorPushPayload,
   buildTestPushPayload,
+  createSafePushSender,
   getVapidConfig,
+  isAllowedPushHost,
   isExpiredPushError,
+  PushOwnershipError,
   sendPushBatch,
   TEST_PUSH_TTL_SECONDS,
   validatePushEndpoint,
+  type PushSafeRequestFn,
   type PushStore,
   type PushSubscriptionRecord,
   type SendNotificationFn,
@@ -93,7 +97,25 @@ describe('getVapidConfig', () => {
   });
 });
 
-describe('web-push v4 request generation', () => {
+describe('isAllowedPushHost', () => {
+  it('allows legitimate browser push hosts and rejects arbitrary hosts', () => {
+    expect(isAllowedPushHost('fcm.googleapis.com', {})).toBe(true);
+    expect(isAllowedPushHost('updates.push.services.mozilla.com', {})).toBe(true);
+    expect(isAllowedPushHost('web.push.apple.com', {})).toBe(true);
+    expect(isAllowedPushHost('wns2-bl2p.notify.windows.com', {})).toBe(true);
+    expect(isAllowedPushHost('notify.windows.com', {})).toBe(false);
+    expect(isAllowedPushHost('evil.example.com', {})).toBe(false);
+    expect(isAllowedPushHost('fcm.googleapis.com.evil.com', {})).toBe(false);
+    expect(isAllowedPushHost('custom.push.example', {})).toBe(false);
+    expect(
+      isAllowedPushHost('custom.push.example', {
+        PUSH_EXTRA_ALLOWED_HOSTS: 'custom.push.example, other.push.example',
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('web-push v4 request generation & safeRequest delivery', () => {
   it('generates aes128gcm request with TTL 60, Urgency high, and valid ES256 VAPID header', () => {
     const vapid = generateVAPIDKeys();
     const curve = crypto.createECDH('prime256v1');
@@ -121,37 +143,109 @@ describe('web-push v4 request generation', () => {
     expect(details.headers.Authorization).toMatch(/^vapid t=/);
     expect(details.body.length).toBeGreaterThan(0);
   });
+
+  it('delivers encrypted Buffer payload through safeRequest with 0 redirects, 5s timeout, and 1024-byte cap', async () => {
+    const vapid = generateVAPIDKeys();
+    const curve = crypto.createECDH('prime256v1');
+    const pub = curve.generateKeys().toString('base64url');
+    const auth = crypto.randomBytes(16).toString('base64url');
+
+    const requestFn = vi.fn<PushSafeRequestFn>(async (url) => ({
+      url,
+      statusCode: 201,
+      headers: {},
+      body: '',
+      redirectCount: 0,
+      latencyMs: 32,
+    }));
+
+    const sender = createSafePushSender(requestFn, { lookup: publicLookup }, {});
+    const result = await sender(
+      { endpoint: 'https://fcm.googleapis.com/fcm/send/safe-1', keys: { p256dh: pub, auth } },
+      JSON.stringify(buildTestPushPayload(42)),
+      {
+        vapidDetails: {
+          subject: 'mailto:alerts@pingjar.example',
+          publicKey: vapid.publicKey,
+          privateKey: vapid.privateKey,
+        },
+        TTL: TEST_PUSH_TTL_SECONDS,
+        urgency: 'high',
+      },
+    );
+
+    expect(result).toEqual({ statusCode: 201 });
+    expect(requestFn).toHaveBeenCalledTimes(1);
+    const [calledUrl, options] = requestFn.mock.calls[0]!;
+    expect(calledUrl).toBe('https://fcm.googleapis.com/fcm/send/safe-1');
+    expect(options).toMatchObject({
+      method: 'POST',
+      maxRedirects: 0,
+      timeoutMs: 5000,
+      drainBody: false,
+      maxBodyBytes: 1024,
+    });
+    expect(options?.headers?.TTL).toBe('60');
+    expect(options?.headers?.Urgency).toBe('high');
+    expect(options?.headers?.['Content-Encoding']).toBe('aes128gcm');
+    expect(Buffer.isBuffer(options?.body)).toBe(true);
+    expect((options?.body as Buffer).length).toBeGreaterThan(0);
+
+    await expect(
+      sender(
+        { endpoint: 'https://evil.example.com/push', keys: { p256dh: pub, auth } },
+        '{}',
+        {
+          vapidDetails: {
+            subject: 'mailto:alerts@pingjar.example',
+            publicKey: vapid.publicKey,
+            privateKey: vapid.privateKey,
+          },
+          TTL: 60,
+          urgency: 'high',
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'BLOCKED_HOST' });
+    expect(requestFn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('validatePushEndpoint', () => {
-  it('accepts public HTTPS endpoints on port 443', async () => {
+  it('accepts allowlisted HTTPS push endpoints on port 443', async () => {
     const endpoint = 'https://fcm.googleapis.com/fcm/send/abc123';
-    await expect(validatePushEndpoint(endpoint, { lookup: publicLookup })).resolves.toBe(endpoint);
+    await expect(
+      validatePushEndpoint(endpoint, { lookup: publicLookup }, { env: {} }),
+    ).resolves.toBe(endpoint);
   });
 
-  it('rejects http:, localhost, private IPs, non-443 ports, credentials, and private DNS resolutions', async () => {
+  it('rejects non-allowlisted hosts, http:, localhost, private IPs, non-443 ports, credentials, and private DNS', async () => {
     await expect(
-      validatePushEndpoint('http://fcm.googleapis.com/send/abc', { lookup: publicLookup }),
+      validatePushEndpoint('https://attacker.example.com/push', { lookup: publicLookup }, { env: {} }),
+    ).rejects.toMatchObject({ code: 'BLOCKED_HOST' });
+    await expect(
+      validatePushEndpoint('http://fcm.googleapis.com/send/abc', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://localhost/push', { lookup: publicLookup }),
+      validatePushEndpoint('https://localhost/push', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://127.0.0.1/push', { lookup: publicLookup }),
+      validatePushEndpoint('https://127.0.0.1/push', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://169.254.169.254/latest/meta-data', { lookup: publicLookup }),
+      validatePushEndpoint('https://169.254.169.254/latest/meta-data', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://fcm.googleapis.com:8443/send/abc', { lookup: publicLookup }),
+      validatePushEndpoint('https://fcm.googleapis.com:8443/send/abc', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://user:pass@fcm.googleapis.com/send/abc', { lookup: publicLookup }),
+      validatePushEndpoint('https://user:pass@fcm.googleapis.com/send/abc', { lookup: publicLookup }, { env: {} }),
     ).rejects.toThrow();
     await expect(
-      validatePushEndpoint('https://internal.example.com/push', {
-        lookup: async () => [{ address: '10.0.0.5', family: 4 as const }],
-      }),
+      validatePushEndpoint(
+        'https://fcm.googleapis.com/fcm/send/abc',
+        { lookup: async () => [{ address: '10.0.0.5', family: 4 as const }] },
+        { env: {} },
+      ),
     ).rejects.toThrow();
   });
 });
@@ -208,14 +302,14 @@ describe('isExpiredPushError & sendPushBatch', () => {
     expect(isExpiredPushError(null)).toBe(false);
   });
 
-  it('prunes 404/410 subscriptions, counts only HTTP 2xx as sent, passes TTL/urgency, and logs safely', async () => {
+  it('prunes 404/410 subscriptions, counts only HTTP 2xx as sent, exposes only safe codes (403/404/410), and logs raw status safely', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const subs = [
-      makeSubscription('s-ok', 'https://push.example/ok'),
-      makeSubscription('s-404', 'https://push.example/404'),
-      makeSubscription('s-410', 'https://push.example/410'),
-      makeSubscription('s-500', 'https://push.example/500'),
-      makeSubscription('s-non2xx-resolve', 'https://push.example/403-resolved'),
+      makeSubscription('s-ok', 'https://fcm.googleapis.com/fcm/send/ok'),
+      makeSubscription('s-404', 'https://fcm.googleapis.com/fcm/send/404'),
+      makeSubscription('s-410', 'https://fcm.googleapis.com/fcm/send/410'),
+      makeSubscription('s-500', 'https://fcm.googleapis.com/fcm/send/500'),
+      makeSubscription('s-non2xx-resolve', 'https://fcm.googleapis.com/fcm/send/403-resolved'),
     ];
     const deleteByIds = vi.fn<(ids: readonly string[]) => Promise<void>>(async () => {});
     const sendNotification = vi.fn<SendNotificationFn>(async (sub) => {
@@ -239,13 +333,14 @@ describe('isExpiredPushError & sendPushBatch', () => {
     expect(summary.failed).toBe(4);
     expect(summary.pruned).toBe(2);
     expect(summary.prunedIds.sort()).toEqual(['s-404', 's-410']);
-    expect(summary.errorStatusCodes).toEqual([403, 404, 410, 500]);
+    // 500 is logged server-side, never returned in errorStatusCodes.
+    expect(summary.errorStatusCodes).toEqual([403, 404, 410]);
     expect(deleteByIds).toHaveBeenCalledTimes(1);
     expect(deleteByIds.mock.calls[0]?.[0]?.slice().sort()).toEqual(['s-404', 's-410']);
     expect(sendNotification.mock.calls[0]?.[2]).toMatchObject({ TTL: 60, urgency: 'high' });
 
-    // Logs must never contain the full endpoint path or VAPID secret.
     const logBlob = JSON.stringify(errorSpy.mock.calls);
+    expect(logBlob).toContain('500');
     expect(logBlob).not.toContain('/404');
     expect(logBlob).not.toContain('/410');
     expect(logBlob).not.toContain(VAPID.privateKey);
@@ -300,6 +395,7 @@ describe('/api/push handler', () => {
         store,
         vapidConfig: VAPID,
         ssrfDeps: { lookup: publicLookup },
+        env: {},
       },
     );
 
@@ -320,7 +416,7 @@ describe('/api/push handler', () => {
         body: JSON.stringify({
           action: 'subscribe',
           subscription: {
-            endpoint: 'http://127.0.0.1/evil',
+            endpoint: 'https://evil.example/push',
             keys: VALID_KEYS,
           },
         }),
@@ -330,16 +426,48 @@ describe('/api/push handler', () => {
         store,
         vapidConfig: VAPID,
         ssrfDeps: { lookup: publicLookup },
+        env: {},
       },
     );
     expect(badRes.status).toBe(400);
   });
 
-  it('sends test push with TTL 60 & urgency high, surfaces errorStatusCodes, prunes expired endpoints, and enforces cooldown', async () => {
+  it('returns 409 Conflict when endpoint is already registered to another user', async () => {
+    const store = makePushStore();
+    vi.mocked(store.upsertSubscription).mockRejectedValueOnce(new PushOwnershipError());
+
+    const res = await handlePushPost(
+      new Request('https://pingjar.example/api/push', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          action: 'subscribe',
+          subscription: {
+            endpoint: 'https://fcm.googleapis.com/fcm/send/owned-by-other',
+            keys: VALID_KEYS,
+          },
+        }),
+      }),
+      {
+        getUser: async () => ({ id: 'u-attacker', email: null }),
+        store,
+        vapidConfig: VAPID,
+        ssrfDeps: { lookup: publicLookup },
+        env: {},
+      },
+    );
+
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { ok: boolean; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain('another account');
+  });
+
+  it('sends test push with TTL 60 & urgency high, surfaces safe errorStatusCodes, prunes expired endpoints, and enforces cooldown', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = makePushStore([
-      makeSubscription('s-live', 'https://push.example/live', 'u-test-1'),
-      makeSubscription('s-dead', 'https://push.example/dead', 'u-test-1'),
+      makeSubscription('s-live', 'https://fcm.googleapis.com/fcm/send/live', 'u-test-1'),
+      makeSubscription('s-dead', 'https://fcm.googleapis.com/fcm/send/dead', 'u-test-1'),
     ]);
     const sendNotification = vi.fn<SendNotificationFn>(async (sub) => {
       if (sub.endpoint.endsWith('/dead')) {

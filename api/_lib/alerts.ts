@@ -75,6 +75,10 @@ function eventDescription(input: AlertPayloadInput): string {
   return 'Status changed.';
 }
 
+function escapeSlackMrkdwn(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /**
  * Formats an alert payload tailored for Discord webhooks, Slack incoming webhooks,
  * or generic JSON consumers.
@@ -93,6 +97,7 @@ export function formatAlertPayload(
   if (channelType === 'discord') {
     return {
       content: headline,
+      allowed_mentions: { parse: [] },
       embeds: [
         {
           title: headline,
@@ -111,17 +116,20 @@ export function formatAlertPayload(
   }
 
   if (channelType === 'slack') {
+    const safeHeadline = escapeSlackMrkdwn(headline);
+    const safeDescription = escapeSlackMrkdwn(description);
+    const safeUrl = escapeSlackMrkdwn(truncateText(input.monitor.url, 512));
     return {
-      text: `${headline} — ${description}`,
+      text: `${safeHeadline} — ${safeDescription}`,
       blocks: [
         {
           type: 'section',
           text: {
             type: 'mrkdwn',
-            text: `*${headline}*\n${description}`,
+            text: `*${safeHeadline}*\n${safeDescription}`,
           },
           fields: [
-            { type: 'mrkdwn', text: `*URL*\n${truncateText(input.monitor.url, 512)}` },
+            { type: 'mrkdwn', text: `*URL*\n${safeUrl}` },
             { type: 'mrkdwn', text: `*Status*\n${statusDisplay}` },
             { type: 'mrkdwn', text: `*Latency*\n${latencyDisplay}` },
             { type: 'mrkdwn', text: `*Attempts*\n${input.check.attempts}` },

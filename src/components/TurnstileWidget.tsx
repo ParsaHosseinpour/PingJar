@@ -12,6 +12,7 @@ interface TurnstileApi {
       'error-callback'?: () => void;
     },
   ) => string;
+  reset?: (widgetId: string) => void;
   remove?: (widgetId: string) => void;
 }
 
@@ -26,9 +27,10 @@ const SCRIPT_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render
 
 interface TurnstileWidgetProps {
   onTokenChange: (token: string | null) => void;
+  resetSignal?: number;
 }
 
-export function TurnstileWidget({ onTokenChange }: TurnstileWidgetProps) {
+export function TurnstileWidget({ onTokenChange, resetSignal = 0 }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
 
@@ -83,6 +85,13 @@ export function TurnstileWidget({ onTokenChange }: TurnstileWidgetProps) {
       }
     };
   }, [onTokenChange]);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    if (widgetIdRef.current && window.turnstile?.reset) {
+      window.turnstile.reset(widgetIdRef.current);
+    }
+  }, [resetSignal]);
 
   if (!turnstileSiteKey) {
     return null;

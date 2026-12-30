@@ -62,14 +62,18 @@ describe('HoldConfirmButton', () => {
 });
 
 describe('ToggleSwitch', () => {
-  it('exposes switch semantics and toggles checked state', () => {
+  it('exposes switch semantics and toggles checked state once via button or label', () => {
     const onChange = vi.fn();
     render(<ToggleSwitch id="pub" checked={false} onChange={onChange} label="Public" />);
 
     const sw = screen.getByRole('switch', { name: 'Public' });
     expect(sw).toHaveAttribute('aria-checked', 'false');
     fireEvent.click(sw);
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByText('Public'));
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 });
 

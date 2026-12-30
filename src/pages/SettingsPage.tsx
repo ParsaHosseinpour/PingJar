@@ -49,6 +49,9 @@ export function SettingsPage() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isEnabled, setIsEnabled] = useState(false);
+  const [savedSlug, setSavedSlug] = useState('');
+  const [savedTitle, setSavedTitle] = useState('');
+  const [savedEnabled, setSavedEnabled] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null,
   );
@@ -93,6 +96,9 @@ export function SettingsPage() {
         setTitle(page.title);
         setDescription(page.description);
         setIsEnabled(page.is_enabled);
+        setSavedSlug(page.slug);
+        setSavedTitle(page.title);
+        setSavedEnabled(page.is_enabled);
       }
       if (!payload.channelsRes.error) {
         setChannels((payload.channelsRes.data ?? []) as AlertChannelRecord[]);
@@ -160,19 +166,23 @@ export function SettingsPage() {
       return;
     }
     setSlug(parsed.data.slug);
+    setTitle(parsed.data.title);
+    setSavedSlug(parsed.data.slug);
+    setSavedTitle(parsed.data.title);
+    setSavedEnabled(parsed.data.is_enabled);
     setPageSavePhase('success');
     setStatusMessage({ kind: 'ok', text: 'Status page settings saved.' });
   };
 
   const handleCopyShare = async (kind: 'url' | 'badge') => {
-    if (!slug || !isEnabled) return;
+    if (!savedSlug || !savedEnabled) return;
     const origin = window.location.origin;
-    const statusUrl = `${origin}/status/${slug}`;
-    const safeAlt = title.trim().replace(/[[\]]/g, '') || 'PingJar';
+    const statusUrl = `${origin}/status/${savedSlug}`;
+    const safeAlt = savedTitle.trim().replace(/[[\]]/g, '') || 'PingJar';
     const text =
       kind === 'url'
         ? statusUrl
-        : `[![${safeAlt} status](${origin}/api/badge/${slug})](${statusUrl})`;
+        : `[![${safeAlt} status](${origin}/api/badge/${savedSlug})](${statusUrl})`;
 
     try {
       await navigator.clipboard.writeText(text);
@@ -347,12 +357,12 @@ export function SettingsPage() {
           <section className="jar-card min-w-0 p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
               <h2 className="min-w-0 text-base font-semibold text-ink">Public status page</h2>
-              {slug && isEnabled && (
+              {savedSlug && savedEnabled && (
                 <Link
-                  to={`/status/${slug}`}
+                  to={`/status/${savedSlug}`}
                   className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-medium text-ink underline decoration-line underline-offset-4 hover:decoration-ink"
                 >
-                  /status/{slug}
+                  /status/{savedSlug}
                   <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </Link>
               )}
@@ -455,7 +465,7 @@ export function SettingsPage() {
               />
             </form>
 
-            {slug && isEnabled && (
+            {savedSlug && savedEnabled && (
               <div className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs font-medium text-ink">Share &amp; README badge</p>
                 <div className="flex flex-wrap items-center gap-2">
